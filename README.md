@@ -216,6 +216,10 @@ WorkBuddy2API 是一个自托管的 **OpenAI 兼容反向代理网关**，将腾
 
 | 能力 | 说明 |
 |---|---|
+| **一键自动更新（1.25.0）** | `internal/updater`：版本检查 → 下载 → **minisign 验签** → 试运行 → 替换 → 重启。公钥由 CI 构建期 `-ldflags -X main.updatePubKey` 注入（本地 `go build` 为空 = 拒绝 apply，仅可检查）；Windows 先试运行新二进制再替换（Smart App Control 兼容），旧版备份为 `.bak` 可回滚 |
+| **凭据可选加密（1.25.0）** | 配置 `secret_key`（或 env `WB2A_SECRET_KEY`）后 `auths/*.json` 以 AES-256-GCM 信封落盘，不再含明文 token；**存量明文自动迁移**并清理明文 `.bak`。不配密钥保持明文（`auths/` 是插件可读契约，既有部署零回归） |
+| **静态资源指纹缓存（1.25.0）** | `index.html` 始终 `no-cache`，其引用的 `logic.js` / `app.js` 注入 `?v=<内容 hash>`；匹配时 `immutable` 一年，无指纹走 ETag 协商 304，过期指纹强制回 `no-cache`——根除 go:embed 项目「升级后浏览器跑旧 JS、界面半新半旧」的经典问题 |
+| **TTFT 三段分解（1.25.0）** | 请求归档新增 `own_ms`（网关自身）/ `retried_ms`（轮转累计）/ `upstream_ms`（末次上游往返），三者相加 ≈ `ttfb_ms`。延迟慢时一眼区分是网关、上游还是轮转烧掉了时间 |
 | **密钥分组分发（1.24.0）** | `key_groups` 配置多组独立 API key（`{name, key, models, rpm}`）：每组可绑定组内模型白名单（chat 点名与 `/v1/models` 列表同时收窄）与组级 RPM 限流（组名单桶共享，超限 429 带组名与 Retry-After）；主 `api_key` 始终有效，面板保存后热生效 |
 | **IP/模型双白名单（1.24.0）** | `models.whitelist` 模型白名单（热生效，非空 = 仅名单内可用，与 Hidden 黑名单叠加）；`server.allowed_ips` 来源 IP 白名单（CIDR/精确 IP，需重启，`/healthz` 与 `/status` 豁免、回环始终放行，非法条目启动 fail fast） |
 | **扫码批量纳管（1.24.0）** | 添加账号弹窗「批量纳管」折叠区：一次发起 1..10 个 OAuth 授权会话，前端 3s 聚合轮询逐行显示等待/成功/失败，完成即落盘热加载（复用单号流程的签到/激活/余额刷新） |

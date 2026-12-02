@@ -38,7 +38,7 @@ import (
 )
 
 // appVersion 网关版本（fork 版：面板 + 任务体系），透出到 /panel/api/overview。
-const appVersion = "1.24.0-panel"
+const appVersion = "1.25.0-panel"
 
 // updatePubKey 一键更新的 minisign 验签公钥（构建期经
 // -ldflags "-X main.updatePubKey=..." 注入；本地 go build 为空 = 拒绝自动更新，

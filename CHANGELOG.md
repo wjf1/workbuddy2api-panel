@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [1.25.0-panel] - 2026-12-02
+
 ### 新增
 
 - **TTFT 三段分解（`own_ms` / `retried_ms` / `upstream_ms`）**：请求归档新增三个字段，
