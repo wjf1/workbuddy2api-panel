@@ -52,37 +52,36 @@ func setSecurityHeaders(w http.ResponseWriter) {
 
 // noCache 单文件嵌入资源（index.html / logic.js / app.js）的缓存策略：禁止启发式
 // 强缓存，每次 no-cache 协商校验。这三个文件是【同版本强耦合】的独立文件（结构 /
-// 纯函数 / 交互分属三处，app.js 顶部还解构 logic.js 的导出），URL 不带版本号，
+// 纯函数 / 交互分属三处，app.js 顶部还解构 logic.js 的 导出），URL 不带版本号，
 // 一旦浏览器用旧缓存拼新页面就会出现半新半旧的错乱界面——更糟的是 logic.js 旧版
 // 少了新函数时，app.js 解构到 undefined 直接白屏。宁多一次 304，不容忍版本错配。
+//
+// 2026-12 起升级为内容指纹两段式（参照 magpie 的 revalidated 中间件，见 assets.go）：
+// 不带 ?v= 仍是 no-cache + ETag 协商；index.html 里的 js 引用被注入 ?v=<hash>，
+// 匹配时 immutable 一年，过期指纹强制回 no-cache。html 本身永远 no-cache（版本入口）。
 func noCache(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-cache")
 }
 
 // index 输出面板页面（静态无秘密；数据接口 /panel/api/* 才走鉴权）。
+// html 始终 no-cache：它是版本的入口，必须每次拿到带最新 ?v= 的 js 引用。
 func (p *Panel) index(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w)
 	noCache(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(indexHTML)
+	_, _ = w.Write(versionedIndex())
 }
 
 // logicScript 输出纯函数层。必须由 index.html 在 app.js **之前**加载：
 // app.js 顶部直接解构 window.WBLogic，顺序错了整份脚本首行即 TypeError（面板白屏）。
 func (p *Panel) logicScript(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w)
-	noCache(w)
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(logicJS)
+	serveAsset(w, r, "logic.js", "text/javascript; charset=utf-8")
 }
 
 // appScript 输出前端逻辑（同源脚本，供 CSP script-src 'self' 加载）。
 func (p *Panel) appScript(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w)
-	noCache(w)
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(appJS)
+	serveAsset(w, r, "app.js", "text/javascript; charset=utf-8")
 }

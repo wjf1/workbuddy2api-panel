@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +21,7 @@ import (
 	"github.com/linguo2625469/workbuddy2api-panel/internal/prompt"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/redisstore"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/session"
+	"github.com/linguo2625469/workbuddy2api-panel/internal/testenv"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/upstream"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/usage"
 )
@@ -32,11 +32,14 @@ import (
 // 同时把轮转退避基数置 0：backoff.go 的注释一直声称「TestMain 已置 0」，实际从未设置，
 // 于是 16 个多轮转用例各白等 500ms（合计约 9s，占本包耗时大头）。没有任何用例断言退避
 // 时长；需要验证退避区间的用例可自行临时恢复该值。
+//
+// 2026-12 起经 testenv.Main 接入禁网沙箱：本包所有上游调用只能打到 httptest 的本机地址，
+// 任何试图出网的请求在 DNS 前被拦并带 [testenv] 前缀——防止某次重构后测试用假凭据打真实接口。
 func TestMain(m *testing.M) {
 	chatLogEnabled = false
 	rotateBackoffBase = 0
 	egressBackoffBase = 0 // 出口退避同为秒级真实等待，既有传输层失败用例不睡
-	os.Exit(m.Run())
+	testenv.Main(m.Run)
 }
 
 const sseOK = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1753600000,\"model\":\"glm-5.2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"你好\"}}]}\n\n" +

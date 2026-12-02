@@ -3,6 +3,7 @@ package panel
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -64,13 +65,16 @@ func TestCSPDisallowsInlineScriptAndFraming(t *testing.T) {
 }
 
 // 页面必须引用外部脚本（内联脚本会被上面的 CSP 拦掉，页面将完全不可用）。
+// 2026-12 起 index.html 的脚本引用带内容指纹 ?v=<hash>（index_assets.go），断言匹配带指纹形式。
 func TestIndexReferencesExternalScript(t *testing.T) {
 	p := newTestPanel()
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest("GET", "/panel/", nil))
 	body := rec.Body.String()
 
-	if !strings.Contains(body, `<script src="app.js"></script>`) {
+	// 用正则匹配 src="app.js" 或 src="app.js?v=xxxxxx"——两种形式都算外部引用。
+	scriptRe := regexp.MustCompile(`<script src="app\.js(\?v=[0-9a-f]{6})?"></script>`)
+	if !scriptRe.MatchString(body) {
 		t.Error("index.html must load app.js externally (inline script is blocked by CSP)")
 	}
 	// 反例保护：出现内联 <script>...</script> 内容块即为回归

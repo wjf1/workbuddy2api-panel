@@ -68,6 +68,16 @@ type chatStat struct {
 	// 拿它找上游客服核对；与本地 rid 同时落台账，两边才能对上号。空 = 上游没给。
 	upstreamRequestID string
 
+	// TTFT 分解（总 TTFT = ownMs + upstreamMs + retriedMs）：
+	//   ownMs      网关自身耗时 —— 请求进入 → 第一次打上游（解析/选号/限流/租约）
+	//   retriedMs  轮转累计等待 —— 每次失败换号之间的退避 + 上游往返（不含最后一次成功）
+	//   upstreamMs 最后一次上游往返直到首帧 —— ttfb - ownMs - retriedMs
+	// 目的：TTFT 慢的时候一眼看出是网关自己慢、还是上游慢、还是轮转烧掉了时间。
+	// 参照 magpie usage.Record 的 own_ms / retried_ms 分解。
+	firstAttemptAt time.Time     // 第一次打上游的时刻（零值 = 还没打过）
+	rotateWaiting  time.Duration // 轮转过程中累计的等待时长
+	lastAttemptAt  time.Time     // 最后一次打上游的时刻
+
 	// 调用来源（客户端 IP / User-Agent）。空 = 未采集（logging.request_client_info
 	// 关闭，或非 chat 路径），展示层一律以 "-" 兜底。
 	clientIP  string
@@ -467,6 +477,21 @@ func (t *requestTrace) event(status int) reqlog.Event {
 		e.CacheHitTokens = s.cacheHit
 		e.CacheMissTokens = s.cacheMiss
 		e.UpstreamRequestID = s.upstreamRequestID
+		// TTFT 分解：三段相加约等于 TTFB（边界取整误差不修正，宁缺勿造）。
+		if !s.firstAttemptAt.IsZero() {
+			own := s.firstAttemptAt.Sub(s.start)
+			if own < 0 {
+				own = 0
+			}
+			e.OwnMs = own.Milliseconds()
+			e.RetriedMs = s.rotateWaiting.Milliseconds()
+			if s.ttfb > 0 {
+				up := s.ttfb - own - s.rotateWaiting
+				if up > 0 {
+					e.UpstreamMs = up.Milliseconds()
+				}
+			}
+		}
 	}
 	e.ClientIP = t.clientIP
 	e.UserAgent = t.userAgent

@@ -472,6 +472,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 客户端 IP 按请求传递（PassthroughIP 开启时注入；消除共享字段竞态）。
 		attemptStarted := time.Now()
+		// TTFT 分解打点：首跳时刻只记一次（它决定 ownMs）；每次换号前把这一跳的
+		// 往返时长累进 rotateWaiting（决定 retriedMs）。无轮转时 rotateWaiting 为 0。
+		if st.firstAttemptAt.IsZero() {
+			st.firstAttemptAt = attemptStarted
+		} else if !st.lastAttemptAt.IsZero() {
+			st.rotateWaiting += attemptStarted.Sub(st.lastAttemptAt)
+		}
+		st.lastAttemptAt = attemptStarted
 		rc, status, respBody, terr := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, body, clientIP, chatMeta)
 		// 分类信封一次成型：upstream 已在错误路径返回 *upstream.Error（Kind +
 		// Retry-After 头解析）。传输层错误（非 *Error）走抖动换号分支；防御分支

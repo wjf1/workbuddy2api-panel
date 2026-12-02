@@ -303,6 +303,12 @@ func Parse(raw []byte) (*Auth, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("empty auth storage")
 	}
+	// 加密透明：配了 secret_key 且文件是加密信封时先解密，后续逻辑对加密无感知。
+	// 未配密钥却遇到加密文件 → errNoSecretKey（明确指引，不是"解析失败"）。
+	var err error
+	if raw, err = maybeDecrypt(raw); err != nil {
+		return nil, err
+	}
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return nil, fmt.Errorf("storage_parse_error: %w", err)
@@ -422,6 +428,11 @@ func (a *Auth) SaveAtomic() error {
 	if err != nil {
 		return err
 	}
+	// 可选加密：配置了 secret_key 则落盘为信封（明文契约的部署不配密钥，零变化）。
+	raw, err = encrypt(raw)
+	if err != nil {
+		return err
+	}
 	// 落盘走 safefile：tmp fsync 后才 rename（掉电不会留下长度正确、内容全 0 的
 	// 凭证文件），并把上一份有效内容留成 <file>.bak —— LoadDir 读到坏文件时用它。
 	if err := safefile.WriteKeep(a.FilePath, raw, 0o600); err != nil {
@@ -482,6 +493,16 @@ func LoadDir(dir string) ([]*Auth, error) {
 			return perr == nil
 		})
 		if err != nil {
+			// 加密文件读不出来的两种情形必须说清楚——"不是合法 JSON"会让运维
+			// 完全找不到方向（事实上文件好好的，只是缺密钥）。
+			if looksEncrypted(mustRead(f)) {
+				if !EncryptionEnabled() {
+					logx.Errorf("auth 文件 %s 已加密，但未配置 secret_key —— 该账号本次不在池里。配置 config.json 的 secret_key（或 env WB2A_SECRET_KEY）后重启", f)
+					continue
+				}
+				logx.Errorf("auth 文件 %s 已加密但 secret_key 不匹配 —— 该账号本次不在池里。确认密钥与加密时一致（改密钥前应先备份 auths/）", f)
+				continue
+			}
 			logx.Errorf("auth 文件 %s 无法读取: %v —— 该账号本次不在池里，修好文件或重新登录", f, err)
 			continue
 		}
@@ -496,6 +517,17 @@ func LoadDir(dir string) ([]*Auth, error) {
 				logfmt.Label(a.UID, a.Nickname), prev, f)
 		}
 		seenUID[a.UID] = f
+		// 存量迁移一：启用加密后，明文文件立即重写为加密。
+		// 不迁移的话，只有等 token 刷新才会加密——期间明文一直留在盘上；
+		// 更糟的是 .bak 会保留上一份明文（见 scrubPlaintextBak）。
+		if EncryptionEnabled() && !looksEncrypted(raw) {
+			if err := a.SaveAtomic(); err != nil {
+				logx.Warnf("auth %s 加密迁移失败（继续以明文使用）: %v", logfmt.Label(a.UID, a.Nickname), err)
+			} else {
+				scrubPlaintextBak(f)
+				logx.Infof("auth %s 存量迁移: 明文 → 加密落盘", logfmt.Label(a.UID, a.Nickname))
+			}
+		}
 		if a.RealmStored() == "" {
 			if changed, r := a.BackfillRealm(); changed {
 				if err := a.SaveAtomic(); err != nil {

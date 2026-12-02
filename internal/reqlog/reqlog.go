@@ -88,6 +88,14 @@ type Event struct {
 	// 与本地 RequestID 并列落盘：用户报障时给出的是上游 ID，运维手里的是本地 rid，
 	// 这一列就是两者之间的唯一关联。成功请求上游不给该字段，故省略。
 	UpstreamRequestID string `json:"upstream_request_id,omitempty"`
+	// TTFT 分解（流式且有首帧时才有意义；三者相加 ≈ TTFBMs）：
+	//   OwnMs      网关自身耗时（请求进入 → 第一次打上游：解析/选号/限流/租约）
+	//   RetriedMs  轮转累计等待（失败换号的退避 + 上游往返）
+	//   UpstreamMs 最后一次上游往返直到首帧
+	// 用途：TTFT 慢时区分「网关自己慢」「上游慢」「轮转烧掉了时间」。
+	OwnMs      int64 `json:"own_ms,omitempty"`
+	RetriedMs  int64 `json:"retried_ms,omitempty"`
+	UpstreamMs int64 `json:"upstream_ms,omitempty"`
 }
 
 // Filter 用于从归档中筛选最近记录。字符串字段一律「包含」匹配（大小写不敏感），

@@ -25,6 +25,12 @@ type Config struct {
 	AuthDir   string `json:"auth_dir"`   // ./auths
 	StateFile string `json:"state_file"` // ./data/state.json
 
+	// SecretKey 可选：非空时 auths/*.json 以 AES-256-GCM 加密落盘（信封格式，见
+	// internal/auth/crypto.go）。空 = 明文（历史行为，插件可读契约不变）。
+	// 任意长度，内部 SHA-256 派生 32 字节。**改密钥前必须先备份 auths/——旧文件
+	// 将无法解密**。推荐用 WB2A_SECRET_KEY 环境变量注入，避免密钥进 config.json。
+	SecretKey string `json:"secret_key,omitempty"`
+
 	Panel struct {
 		// PackageDetailLimit 积分构成页单账号默认展示的最近到期包数；<=0 回落 5。
 		PackageDetailLimit int `json:"package_detail_limit"`
@@ -615,6 +621,9 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv("WB2A_AUTH_DIR"); v != "" {
 		c.AuthDir = v
+	}
+	if v := os.Getenv("WB2A_SECRET_KEY"); v != "" {
+		c.SecretKey = v
 	}
 	if v := os.Getenv("WB2A_STATE_FILE"); v != "" {
 		c.StateFile = v

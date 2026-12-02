@@ -79,14 +79,15 @@ func TestLogicScriptServed(t *testing.T) {
 // TestIndexLoadsLogicBeforeApp logic.js 必须排在 app.js 之前加载：
 // app.js 顶部直接解构 window.WBLogic，顺序反了会在首行抛 TypeError，
 // 面板白屏——而 Go 测试与 node --check 都发现不了。
+// 2026-12 起脚本引用带内容指纹 ?v=<hash>（index_assets.go），匹配 src="logic.js" 前缀。
 func TestIndexLoadsLogicBeforeApp(t *testing.T) {
 	p := newTestPanel()
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest("GET", "/panel/", nil))
 	body := rec.Body.String()
 
-	iLogic := strings.Index(body, `src="logic.js"`)
-	iApp := strings.Index(body, `src="app.js"`)
+	iLogic := strings.Index(body, `src="logic.js`)
+	iApp := strings.Index(body, `src="app.js`)
 	if iLogic < 0 {
 		t.Fatal("index.html 没有加载 logic.js")
 	}
