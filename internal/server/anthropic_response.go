@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/linguo2625469/workbuddy2api-panel/internal/upstream"
 )
 
 // ---------------------------------------------------------------------------
@@ -86,16 +88,33 @@ func chatRespBlocks(resp map[string]any, skipToolName string) (blocks []any, sto
 	return blocks, stopReason, text
 }
 
-// anthropicUsageFromOpenAI OpenAI usage → Anthropic usage（cache 字段补零，
-// 客户端按标准 schema 读取）。
+// anthropicUsageFromOpenAI OpenAI usage → Anthropic usage。
+//
+// 缓存语义按 Anthropic 官方口径落位：input_tokens 只算「未命中前缀缓存」的
+// 输入，命中部分走 cache_read_input_tokens，两者相加才是总输入。上游
+// WorkBuddy 的 prompt_tokens 是总输入（命中+未命中），因此命中数要从
+// input_tokens 里扣掉，否则客户端求和会把同一批 token 算两遍。
+//
+// 上游没给命中维度时（ok=false）退化为命中 0、input_tokens = prompt_tokens，
+// 与旧行为一致。cache_creation_input_tokens 恒 0：WorkBuddy 是 OpenAI 风格的
+// 前缀缓存，没有 Anthropic 的「写入缓存」计费维度。
 func anthropicUsageFromOpenAI(usage map[string]any) map[string]any {
-	u := map[string]any{
-		"input_tokens":                intFromAny(usage["prompt_tokens"]),
+	input := intFromAny(usage["prompt_tokens"])
+	cacheRead := 0
+	if hit, ok := upstream.UsageCacheHitTokens(usage); ok && hit > 0 {
+		cacheRead = int(hit)
+		// 防御上游口径不一致（命中数大于总输入）：宁可少报命中，不可报负数。
+		if cacheRead > input {
+			cacheRead = input
+		}
+		input -= cacheRead
+	}
+	return map[string]any{
+		"input_tokens":                input,
 		"output_tokens":               intFromAny(usage["completion_tokens"]),
 		"cache_creation_input_tokens": 0,
-		"cache_read_input_tokens":     0,
+		"cache_read_input_tokens":     cacheRead,
 	}
-	return u
 }
 
 func usageOf(resp map[string]any) map[string]any {
@@ -445,12 +464,16 @@ func (s *anthropicStreamWriter) endWith(reason string, usage map[string]any) {
 		}
 	}
 	if usage == nil {
-		usage = map[string]any{
-			"output_tokens":               intFromAny(s.usage["completion_tokens"]),
-			"input_tokens":                intFromAny(s.usage["prompt_tokens"]),
-			"cache_creation_input_tokens": 0,
-			"cache_read_input_tokens":     0,
-		}
+		// 与 anthropicUsageFromOpenAI 同一口径：命中数从 input_tokens 扣除后
+		// 单列到 cache_read_input_tokens，保证两者相加 = 上游 prompt_tokens。
+		usage = anthropicUsageFromOpenAI(map[string]any{
+			"prompt_tokens":           s.usage["prompt_tokens"],
+			"completion_tokens":       s.usage["completion_tokens"],
+			"prompt_cache_hit_tokens": s.usage["prompt_cache_hit_tokens"],
+			"prompt_tokens_details":   s.usage["prompt_tokens_details"],
+			"cache_read_input_tokens": s.usage["cache_read_input_tokens"],
+			"cached_tokens":           s.usage["cached_tokens"],
+		})
 	}
 	s.event("message_delta", map[string]any{
 		"type":  "message_delta",

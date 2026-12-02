@@ -6,6 +6,81 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **TTFT 三段分解（`own_ms` / `retried_ms` / `upstream_ms`）**：请求归档新增三个字段，
+  三者相加 ≈ `ttfb_ms`。`own_ms` = 请求进入 → 第一次打上游（解析/选号/限流/租约）；
+  `retried_ms` = 轮转累计等待（失败换号的退避 + 上游往返）；`upstream_ms` = 最后一次
+  上游往返直到首帧。目的：TTFT 慢时一眼区分「网关自己慢」「上游慢」「轮转烧掉了时间」。
+  参照 magpie `usage.Record` 的 own_ms/retried_ms 分解。0 值 `omitempty` 省略，
+  旧归档读端与体积不受影响。6 例测试（分解数学 / 无轮转 / 负值钳零 / 无上游尝试 / JSON 契约）。
+- **auths 凭据可选加密（AES-256-GCM）**：配置 `secret_key`（或 env `WB2A_SECRET_KEY`）
+  后，`auths/*.json` 以信封 `{"enc":"aes-256-gcm","nonce":…,"data":…}` 落盘，不再含任何
+  明文 accessToken / refreshToken / device_token。任意长度密钥内部 SHA-256 派生 32 字节。
+  落点 `internal/auth/crypto.go`；`Parse` 探测信封自动解密，因此 `LoadDir` / `doctor` /
+  `credit` 三个 CLI 全部零改动。
+  **存量迁移**：启用加密后 `LoadDir` 把明文文件立即重写为加密，并删除明文 `.bak`
+  （`safefile.WriteKeep` 每次写前会留上一份，不清理的话 token 仍以明文躺在盘上）。
+  **错误提示**：无密钥 / 密钥不匹配时给出明确指引（配置 `secret_key` 后重启），
+  不再是误导性的「不是合法 JSON」。
+  不配 `secret_key` 则保持明文——`auths/*.json` 是插件可读契约，既有部署零回归。
+  9 例测试（往返 / 明文兼容 / 无密钥 / 错密钥 / 混合目录 / 迁移 + .bak 清理 / 开关 / 派生）。
+- **静态资源内容指纹缓存**（参照 yetone/magpie 的 `revalidated` 中间件，
+  落点 `internal/panel/index_assets.go`）：`index.html` 始终 `no-cache`，其中的
+  `logic.js` / `app.js` 引用注入 `?v=<sha256 前 6 字节>`；带匹配指纹的请求回
+  `Cache-Control: public, max-age=31536000, immutable`，无指纹走 ETag 协商（`304`），
+  过期指纹强制回 `no-cache`（内容已变的资源绝不允许长期缓存）。`index.go` 原注释
+  里「半新半旧界面 → logic.js 缺函数 → 白屏」的风险由此根除：内容一变 hash 就变，
+  URL 随之变化。回归测试 `TestAssetFingerprintCache` / `TestVersionedIndexInjectsBothScripts`；
+  门禁 `TestIndexReferencesExternalScript` / `TestIndexLoadsLogicBeforeApp` 的断言改为
+  匹配带指纹形式（意图不变）。
+- **`internal/testenv` 测试禁网沙箱**（参照 magpie 的 `internal/testenv`，只取本仓库
+  需要的部分）：`TestMain` 里写 `testenv.Main(m.Run)`，之后 `http.DefaultClient` 只能
+  连本机（`127.0.0.0/8`、`::1`、`localhost`），其它目标在 DNS 解析前被拦并带
+  `[testenv]` 前缀。本仓库测试里 30 余处 `copilot.tencent.com` / `workbuddy.ai` 等
+  真实域名全是 httptest 假上游的 URL 字符串——沙箱保证它们永远打不到真实接口。
+  已接入 `server` / `upstream` / `panel` 三包，全绿（证明现有测试确实没出网）。
+  本仓库数据目录全走 config、不读 HOME / APPDATA，故不做 magpie 那样的用户目录重定向。
+- `LESSONS.md`：踩坑记录三段式（规则 → 证据 → `Seen N×`），素材来自 `HANDOFF.md` §6
+  的 27 条，按「Agent 能否直接违反」分六章重组；重复 3 天以上的晋升到
+  `docs/code-standards.md`（表格：规则 | 评审者看什么，五张表）。`AGENTS.md` 瘦身为
+  索引，修正过时的版本号 `v1.23.1`。
+- **`mk()` DOM 工厂与 `innerHTML` 棘轮守卫**：`mk(tag, cls, text)` 走 `textContent` 路径，
+  用户/服务端数据从结构上不可能变成 HTML。`TestAppJSInnerHTMLRatchet` 锁住 `innerHTML`
+  赋值数不超过基线 79（只减不增）；`TestAppJSServerFieldsEscaped` 钉死拼 HTML 的行里
+  服务端字段必须经 `esc()`（精确到字段，注入未转义的 `s.nickname` 时精确报行号并 FAIL）。
+  迁移示范 `toastAction` 20 行→8 行，签名不变。不叫 `el()` 是因为 `app.js` 已有 10 处
+  局部变量 `const el = ...` 会遮蔽。不做全量迁移：79 处 `innerHTML` 承载焦点快照 /
+  a11y / SVG，已逐行核过 42 行含服务端字段的拼接全部经 `esc()`，现状在 XSS 上是干净的。
+  验证：30 包全绿；DOM 桩上执行发货版 app.js 的 `mk()` 10 项断言全过（含 XSS 两条：
+  不生成元素子节点 + 原始字符串完整成为文本）。
+
+### 修复
+
+- **一键更新功能的裸 `confirm(` 违反门禁**：`app.js` 的 `applyUpdate` 用了原生
+  `confirm()`，`TestAppJSNoNativeConfirm` 红了（HEAD 没有，是待发版改动引入的）。
+  迁到 `askConfirm(..., { title: '一键更新', okText: '更新并重启' })`，与站内其它
+  确认弹窗同风格（role=dialog + 焦点陷阱 + Esc=取消）。
+
+- **Anthropic `/v1/messages` 缓存命中恒为 0**：`anthropicUsageFromOpenAI` 与流式
+  `endWith` 都硬编码 `cache_read_input_tokens: 0`，而上游 WorkBuddy 实际返回了
+  命中数（`prompt_cache_hit_tokens` / `prompt_tokens_details.cached_tokens`），
+  导致 Anthropic 协议客户端（ZCode 等）的「提示词缓存命中率」永远显示 0.00%，
+  命中与未命中在计费上无法区分。现改为复用 `upstream.UsageCacheHitTokens`
+  多别名取值并透传。
+  口径按 Anthropic 官方定义落位：`input_tokens` 只算未命中部分，命中部分单列
+  `cache_read_input_tokens`，两者相加 = 上游 `prompt_tokens`（避免客户端求和
+  重复计数）；命中数大于总输入时钳到上限，不产生负数。
+  `cache_creation_input_tokens` 保持 0（WorkBuddy 是 OpenAI 风格前缀缓存，无
+  「写入缓存」计费维度）。
+  落点：internal/server/anthropic_response.go；回归测试见
+  internal/server/anthropic_test.go 的 `TestAnthropicUsageCacheHitPassthrough`
+  （4 组别名/边界）、`TestAnthropicNonStreamCacheUsage`、
+  `TestAnthropicStreamCacheUsage`。
+  实测（同一 1082 token 前缀连发两次）：修复前两轮均 `cache_read=0`；修复后
+  第二轮非流式 `cache_read=896 / input=186`、流式 `cache_read=768 / input=227`，
+  与 `/v1/chat/completions` 报出的上游命中数一致。
+
 ## [1.24.0-panel] - 2026-11-26
 
 ### 新增

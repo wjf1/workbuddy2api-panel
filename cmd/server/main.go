@@ -40,6 +40,12 @@ import (
 // appVersion 网关版本（fork 版：面板 + 任务体系），透出到 /panel/api/overview。
 const appVersion = "1.24.0-panel"
 
+// updatePubKey 一键更新的 minisign 验签公钥（构建期经
+// -ldflags "-X main.updatePubKey=..." 注入；本地 go build 为空 = 拒绝自动更新，
+// /panel/api/update/check 仍可用、apply 拒绝）。密钥对由仓库管理员离线生成，
+// 私钥存 CI secrets（MINISIGN_SECRET），公钥随 CI 注入产物。
+var updatePubKey = ""
+
 // usagePathFor 由 state 文件路径推出用量文件路径：同目录、文件名 usage.json。
 // 这样 config 里改 state_file 时用量数据跟着走，不需要额外配置项。
 func usagePathFor(stateFile string) string { return stateSibling(stateFile, "usage.json") }
@@ -355,7 +361,11 @@ func main() {
 		RedisMode:     redisMode,
 		StickyCount:   sessCount,
 		Version:       appVersion,
-		Live:          live,
+		// 一键更新：仓库坐标写死（本 fork 的发布仓库）；公钥由 CI 构建期
+		// -X main.updatePubKey 注入（本地 go build 空值 = 拒绝自动更新，仅检查）。
+		UpdateRepo:   "wjf1/workbuddy2api-panel",
+		UpdatePubKey: updatePubKey,
+		Live:         live,
 		// 回收站与备份目录：均落 state 文件同目录（data/，Docker 已挂载的持久化卷），
 		// 容器销毁不丢已删除凭证 / 备份。
 		TrashDir:           stateSibling(cfg.StateFile, "trash"),

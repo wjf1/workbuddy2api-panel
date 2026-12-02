@@ -933,3 +933,129 @@ func anthropicEventNames(t *testing.T, body string) []string {
 	}
 	return names
 }
+
+// ---------------------------------------------------------------------------
+// 缓存命中透传（Anthropic usage 口径）
+// ---------------------------------------------------------------------------
+
+// 上游把真实命中数放在多个别名里（prompt_cache_hit_tokens /
+// prompt_tokens_details.cached_tokens / cached_tokens / 上游自带的
+// cache_read_input_tokens），而 prompt_tokens 是「命中+未命中」的总输入。
+// Anthropic 口径要求：input_tokens 只算未命中，命中单列到
+// cache_read_input_tokens，两者相加 = 总输入。
+func TestAnthropicUsageCacheHitPassthrough(t *testing.T) {
+	cases := []struct {
+		name      string
+		usage     map[string]any
+		wantInput float64
+		wantRead  float64
+	}{
+		{
+			name: "prompt_cache_hit_tokens 别名",
+			usage: map[string]any{
+				"prompt_tokens": float64(2034), "completion_tokens": float64(8),
+				"prompt_cache_hit_tokens": float64(1792), "prompt_cache_miss_tokens": float64(242),
+			},
+			wantInput: 242, wantRead: 1792,
+		},
+		{
+			name: "prompt_tokens_details.cached_tokens 别名",
+			usage: map[string]any{
+				"prompt_tokens": float64(1000), "completion_tokens": float64(5),
+				"prompt_tokens_details": map[string]any{"cached_tokens": float64(900)},
+			},
+			wantInput: 100, wantRead: 900,
+		},
+		{
+			name: "上游无命中维度（旧行为不回归）",
+			usage: map[string]any{
+				"prompt_tokens": float64(1383), "completion_tokens": float64(8),
+			},
+			wantInput: 1383, wantRead: 0,
+		},
+		{
+			name: "命中数大于总输入（上游口径异常，不得出现负数）",
+			usage: map[string]any{
+				"prompt_tokens": float64(100), "completion_tokens": float64(1),
+				"prompt_cache_hit_tokens": float64(500),
+			},
+			wantInput: 0, wantRead: 100,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u := anthropicUsageFromOpenAI(tc.usage)
+			gotIn, _ := u["input_tokens"].(int)
+			gotRead, _ := u["cache_read_input_tokens"].(int)
+			if float64(gotIn) != tc.wantInput || float64(gotRead) != tc.wantRead {
+				t.Fatalf("input_tokens=%#v cache_read_input_tokens=%#v，期望 %v/%v", gotIn, gotRead, tc.wantInput, tc.wantRead)
+			}
+			// 不变量：两者相加必须等于上游总输入（防重复计数）。
+			if total := intFromAny(tc.usage["prompt_tokens"]); gotIn+gotRead != total {
+				t.Errorf("input+cache_read = %d，应等于 prompt_tokens = %d", gotIn+gotRead, total)
+			}
+			if u["cache_creation_input_tokens"] != 0 {
+				t.Errorf("cache_creation_input_tokens 应恒为 0（WorkBuddy 无写入缓存维度），得到 %#v", u["cache_creation_input_tokens"])
+			}
+		})
+	}
+}
+
+// 非流式端到端：上游 usage 带命中数 → 客户端拿到非 0 的 cache_read_input_tokens。
+func TestAnthropicNonStreamCacheUsage(t *testing.T) {
+	// newRecordUpstream 固定回 SSE，非流式请求同样由这份流式夹具聚合成 message。
+	const sseCachePlain = "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}\n\n" +
+		"data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2034,\"completion_tokens\":8,\"total_tokens\":2042,\"prompt_cache_hit_tokens\":1792,\"prompt_cache_miss_tokens\":242}}\n\n" +
+		"data: [DONE]\n\n"
+	up, _ := newRecordUpstream(t, sseCachePlain)
+	h := newAnthropicHandler(t, up, nil)
+	rec := postMessages(h, `{"model":"cn:deepseek-v4.1-flash","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+	if rec.Code != 200 {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	usage, _ := resp["usage"].(map[string]any)
+	if usage == nil {
+		t.Fatalf("缺少 usage：%s", rec.Body.String())
+	}
+	if got := usage["cache_read_input_tokens"]; got != float64(1792) {
+		t.Errorf("cache_read_input_tokens = %#v，期望 1792（原实现恒为 0）", got)
+	}
+	if got := usage["input_tokens"]; got != float64(242) {
+		t.Errorf("input_tokens = %#v，期望 242（总输入 2034 扣除命中 1792）", got)
+	}
+}
+
+// 流式端到端：message_delta 的 usage 同样必须是扣减后的口径。
+func TestAnthropicStreamCacheUsage(t *testing.T) {
+	const sseCache = "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}\n\n" +
+		"data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2034,\"completion_tokens\":8,\"total_tokens\":2042,\"prompt_cache_hit_tokens\":1792,\"prompt_cache_miss_tokens\":242}}\n\n" +
+		"data: [DONE]\n\n"
+	up, _ := newRecordUpstream(t, sseCache)
+	h := newAnthropicHandler(t, up, nil)
+	rec := postMessages(h, `{"model":"cn:deepseek-v4.1-flash","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if rec.Code != 200 {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var deltaUsage map[string]any
+	for _, ev := range parseAnthropicEvents(t, rec.Body.String()) {
+		if ev.name == "message_delta" {
+			deltaUsage, _ = ev.data["usage"].(map[string]any)
+		}
+	}
+	if deltaUsage == nil {
+		t.Fatalf("缺少 message_delta usage：%s", rec.Body.String())
+	}
+	if got := deltaUsage["cache_read_input_tokens"]; got != float64(1792) {
+		t.Errorf("message_delta cache_read_input_tokens = %#v，期望 1792", got)
+	}
+	if got := deltaUsage["input_tokens"]; got != float64(242) {
+		t.Errorf("message_delta input_tokens = %#v，期望 242", got)
+	}
+	if got := deltaUsage["output_tokens"]; got != float64(8) {
+		t.Errorf("message_delta output_tokens = %#v，期望 8", got)
+	}
+}

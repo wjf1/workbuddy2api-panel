@@ -42,6 +42,11 @@ type Config struct {
 	RedisMode string               // "upstash" / "noop"，仅观测透出
 	Version   string               // 面板版本号（展示用）
 
+	// 一键更新（带签名校验）：UpdateRepo 为 "owner/repo"，UpdatePubKey 为
+	// minisign 公钥（构建期 -X 注入；空 = 拒绝自动更新，仅提供版本检查）。
+	UpdateRepo   string
+	UpdatePubKey string
+
 	// 回收站（软删除）与定时备份：均为空 = 对应功能接口返回 501（保持既有硬删 /
 	// 无备份行为，测试面板与旧装配零回归）。
 	TrashDir           string // 回收站目录（main 按 state_file 同目录推导 data/trash）
@@ -231,6 +236,9 @@ func (p *Panel) routes() {
 	// 批量扫码纳管：一次发起 N 个 OAuth 会话（上限 loginBatchMax），前端聚合轮询。
 	p.mux.HandleFunc("POST /panel/api/login/batch/start", p.withAuth(p.loginBatchStart))
 	p.mux.HandleFunc("GET /panel/api/login/batch/poll", p.withAuth(p.loginBatchPoll))
+	// 一键更新（minisign 验签 + 自替换）：检查只读、apply 是写操作挂审计。
+	p.mux.HandleFunc("GET /panel/api/update/check", p.withAuth(p.updateCheck))
+	p.mux.HandleFunc("POST /panel/api/update/apply", p.withAuth(p.updateApply))
 	p.mux.HandleFunc("POST /panel/api/import/cockpit", p.withAuth(p.importCockpit))
 	p.mux.HandleFunc("GET /panel/api/export/cockpit", p.withAuth(p.exportCockpit))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/revive", p.withAuth(p.accountRevive))

@@ -730,6 +730,7 @@ async function loadOverview(quiet) {
     $('navSub').textContent = 'v' + d.version;
     $('navVer').textContent = 'v' + d.version;
     $('navRedis').textContent = d.redis_mode === 'upstash' ? 'Redis 镜像' : '本地内存';
+    checkUpdateAvailable(d.version); // 后台静默检查新版本（每天最多一次）
     $('navState').textContent = d.healthy > 0 ? '服务正常' : (d.total ? '无可用账号' : '待添加账号');
     const p = $('navPulse');
     p.className = 'pulse' + (d.healthy > 0 ? '' : (d.total ? ' warn' : ' bad'));
@@ -2051,7 +2052,47 @@ function closeAdd() {
   hideVeil('addVeil');
 }
 
-/* ── 批量扫码纳管 ─────────────────────────────────────────────────── */
+/* ── 一键更新（minisign 验签） ─────────────────────────────────────── */
+let updateCheckedAt = 0;
+// checkUpdateAvailable 静默检查新版本：24h 内只查一次（overview 每次刷新都调
+// 这里，节流靠时间戳），有新版本时显示顶栏「更新」按钮。
+function checkUpdateAvailable(curVer) {
+  if (Date.now() - updateCheckedAt < 24 * 3600 * 1000) return;
+  updateCheckedAt = Date.now();
+  api('update/check').then(r => {
+    const btn = $('btnUpdate');
+    if (!btn) return;
+    if (r.newer) {
+      btn.hidden = false;
+      btn.textContent = 'v' + r.latest + ' 可用';
+      btn.classList.add('warn');
+      btn.onclick = () => applyUpdate(r.tag);
+    } else {
+      btn.hidden = true;
+    }
+  }).catch(() => { /* 静默失败：不影响主面板 */ });
+}
+async function applyUpdate(tag) {
+  if (!await askConfirm('更新到 ' + tag + ' 并自动重启？旧版本会备份为 .bak 可回滚。', { title: '一键更新', okText: '更新并重启' })) return;
+  const btn = $('btnUpdate');
+  btn.disabled = true; btn.textContent = '更新中…';
+  try {
+    const r = await api('update/apply', { method: 'POST' });
+    if (r.updated) {
+      toast('已替换为 ' + r.to + '，服务约 2 秒后自动重启', 'ok');
+      // 重启后旧页面失效：提示用户稍后手动刷新。
+      setTimeout(() => { btn.textContent = '重启中…'; }, 2500);
+      setTimeout(() => location.reload(), 12000); // 12s 后自动刷新（新版本已起）
+    } else {
+      toast(r.message || '已是最新版本', 'ok');
+      btn.disabled = false; btn.textContent = '更新';
+    }
+  } catch (e) {
+    toast('更新失败：' + e.message, 'err');
+    btn.disabled = false; btn.textContent = '更新';
+  }
+}
+
 let batchId = null, batchTimer = null, batchDoneCount = 0;
 function stopBatchPoll() { if (batchTimer) { clearInterval(batchTimer); batchTimer = null; } }
 $('btnBatchStart').onclick = async () => {

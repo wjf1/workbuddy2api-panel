@@ -75,7 +75,78 @@ data/backups/          备份输出（同上）
 - **数据流**：OAuth 登录或 cockpit 导入 → `auth.Auth` 落盘 `AuthDir` → `Pool.Add` 热加载 → 调度器 / 网关经 `Pool.AuthByUID` 取凭据；移除 → `Pool.Remove` + 凭证移入 `data/trash/`。
 - **单一事实来源**：版本号 = `cmd/server/main.go appVersion`；面板字段契约 = `cockpitAccount`（导入口径）与 `cockpitExportAccount`（导出口径），两侧字段均对齐 cockpit-tools 的 `WorkbuddyAccount` serde 序列化（1.14.0 起含 `tags`）。
 
-## 4. 最近一轮变更与交付成果（前后端深度审计五批次共 13 项 → 1.24.0-panel，2026-11-26）
+## 4. 最近一轮变更与交付成果（对照 magpie 的工程实践补齐，2026-12-01）
+
+### 本轮总结
+
+背景：静态分析 `yetone/magpie`（44.2k★，Go + 原生 JS 零构建链，与本仓库同路）后提炼出的第一梯队四项。**本轮未碰待发版的 8 个文件**（`app.js` / `index.html` / `panel.go` 等）；`app.js` 的 `el()` 改造因此阻塞，见 §5。
+
+| 交付 | 要点 |
+|---|---|
+| 内容指纹缓存 | `internal/panel/index_assets.go`：ETag=sha256 前 12 字节 + `?v=` 前 6 字节注入；匹配 `immutable` 一年 / 无指纹协商 `304` / 过期指纹强制 `no-cache`。`index.go` 三个 handler 改走 `serveAsset`。门禁 `TestIndexReferencesExternalScript` / `TestIndexLoadsLogicBeforeApp` 断言改为正则匹配带指纹形式 |
+| `internal/testenv` 禁网沙箱 | `Offline()` 替换 `http.DefaultTransport`，非本机在 DNS 前拒绝带 `[testenv]` 前缀；`Main(m.Run)` 包装。5 例自测；接入 `server`（改现有 TestMain）/ `upstream` / `panel`（各新增 `main_test.go`），三包全绿 |
+| `LESSONS.md` | 24 条三段式（规则 → 证据 → Seen N×），六章：修一类不修样本 / 前端在但不显示 / 并发 / 口径格式 / 环境工具链 / 测试。素材来自 §6 的 27 条 |
+| `docs/code-standards.md` | 五张表（Go / 并发 / 前端 / 上游 / 运维），规则 \| 评审者看什么 |
+| `AGENTS.md` | 瘦身为索引 + 必读指针表 + 测试沙箱用法；修正过时版本号 `v1.23.1` |
+
+**验证**：29 包（新增 testenv）gofmt / vet 干净、全绿。期间 `TestAppJSNoNativeConfirm` 曾因待发版的 `app.js` 一键更新功能里的裸 `confirm(` 变红（HEAD 没有），已迁到 `askConfirm`，29 包恢复全绿。
+
+**踩坑记录**：
+- magpie 的 `internal/rosetta` 不是协议互转层（是检测 macOS Rosetta 转译的 8 行包），派发子任务时按二手文章的包名假设会跑偏；协议互转全在 `gateway` 包里（星型 IR：`Request`/`Part`/`Event`）。
+- magpie **没有 Provider 接口**：~120 字段的数据驱动 `Provider` struct + `Protocol` 枚举，新供应商填 URL 即接入、不写代码（~70 个预设）。这推翻了此前「wb2api 应抽 provider 接口」的判断——对单上游，接口抽象是过度设计。
+- index.html 里脚本引用是**相对路径** `src="logic.js"`，指纹正则第一版按 `/panel/*.js` 绝对路径写，0 匹配。
+- 对**替换后的输出**跑 `assetRe.FindAllStringSubmatch` 永远是 0 个（`?v=` 后不再匹配 `\.js"`），要从原文取脚本名。
+
+## 4. 上一轮（Anthropic 缓存命中透传修复，2026-11-27）
+
+### 本轮：`/v1/messages` 缓存命中率恒为 0.00% 修复（未发版）
+
+**现象**：Anthropic 协议客户端（ZCode 经 magpie 网关）面板「提示词缓存」长期显示
+`0.00% 命中`，上游计费却已按命中折扣计费（credit 明显下降）。
+
+**根因**：`internal/server/anthropic_response.go` 的 `anthropicUsageFromOpenAI` 与流式
+`endWith` 都把 `cache_read_input_tokens` 硬编码为 0。上游 WorkBuddy 实际返回了命中数
+（`prompt_cache_hit_tokens` / `prompt_tokens_details.cached_tokens` / `cached_tokens`
+多别名），但只有 `/v1/chat/completions` 出口透传，Anthropic 出口丢掉了。
+
+**修复**（1 个文件 + 测试）：
+- 复用仓库已有的 `upstream.UsageCacheHitTokens`（多别名取最优）取真实命中数。
+- 口径按 Anthropic 官方定义落位：`input_tokens` 只算未命中部分，命中单列
+  `cache_read_input_tokens`，`input + cache_read == 上游 prompt_tokens`（防客户端
+  求和重复计数）；命中数 > 总输入时钳到上限，不出负数。
+- `cache_creation_input_tokens` 保持 0（WorkBuddy 为 OpenAI 风格前缀缓存，无「写入
+  缓存」计费维度）。
+- 流式 `endWith` 默认组装改为复用同一函数，保证两条路径口径一致。
+
+**验证**：
+- 新增 6 用例（`TestAnthropicUsageCacheHitPassthrough` 4 组别名/边界 +
+  `TestAnthropicNonStreamCacheUsage` + `TestAnthropicStreamCacheUsage`）全 PASS；
+  `internal/server` 包全绿，`go build ./...` 通过。
+- 实机（临时实例 127.0.0.1:7871，独立 auths 副本，`credit_floor=0` 绕过未刷新积分拦截）：
+  同一 1082 token 前缀连发两次 —— 修复后第 2 轮非流式
+  `cache_read_input_tokens=896 / input_tokens=186`，流式 `768 / 227`，均与
+  `/v1/chat/completions` 报出的上游命中数一致；修复前两轮恒为 0。
+
+**部署（2026-11-27 18:55，A 机生产已生效）**：修复版 exe（sha256 `4f61e666…`）已替换
+`F:\AI\wb2api-panel-v1.13.0-windows-amd64\wb2api.exe` 并拉起，新 PID 31232，healthz 200
+（17 账号），面板 `overview.version` = `1.24.0-panel`。生产实测：同一 1082 token 前缀第 2 轮
+`cache_read_input_tokens=896 / input_tokens=186`，与测试实例一致。回滚点
+`wb2api.exe.pre-cachefix-20261127.bak`（= 1.23.0 官方产物 `b402d28b…`）。
+**部署过程教训**：① 计划任务 `wb2api` 不存在（B 机重建过、A 机没有），当前进程由 magpie
+插件链 `cmd.exe` 直接拉起——`taskkill /PID 21416 /F` 普通权限报「拒绝访问」（进程属主为空、
+疑 SYSTEM），UAC `ConsentPromptBehaviorAdmin=0` 直通提升可用，但 `Start-Process -Verb RunAs
+-Wait` 被 bash `timeout` 连带终止时提权脚本也会被杀（两次部署脚本均未跑完停止步骤）；②
+**进程死掉后 exe 覆盖与 `start-gateway.cmd` 拉起均不需要提权**，普通权限直接完成——停机
+窗口实测约 1 分钟（两次失败尝试 + 1 次成功），比预期的 10–15 秒长。
+
+**同批发现（非本仓可修）**：
+- magpie 面板把 `web_search` 子任务（`status=0`、无 outcome）按请求模板渲染成
+  `undefined · 失败`，属 magpie 上游显示缺陷，与网关无关。
+- Antigravity 账号 `jianfengwang914@gmail.com` 已于 2026-11-27 18:16 被 Google 按
+  ToS 封禁（`HTTP 403: service has been disabled`），agy 通道 12 次连续失败，
+  联网搜索 25 次全失败；恢复需换 Google 账号重新 `agy login`。
+
+## 4.0 上一轮（前后端深度审计五批次共 13 项 → 1.24.0-panel，2026-11-26）
 
 ### 本轮：竞品对比驱动的前后端深度审计与修复（未发版）
 
@@ -863,6 +934,52 @@ data/backups/          备份输出（同上）
 - 账号回收站（软删除）/ 账号标签（tags）/ 余额预警横幅 / 定时备份四件套 + `trash.retention_days`、`backup.enabled/hour/keep` 四配置键（详见 CHANGELOG 1.14.0 条目）。
 
 ## 5. 接力开发指引与待办（Next Steps / Backlog）
+
+### 🔜 对照 magpie 的后续项（2026-12-02 更新）
+
+**已完成（本轮）**：
+- **auths 凭据可选加密**：`config.secret_key` / `WB2A_SECRET_KEY` 非空时 AES-256-GCM
+  加密落盘 + 存量明文自动迁移 + 明文 `.bak` 清理。E2E 实测：明文文件启动后变信封、
+  `auths/` 零明文残留、去掉密钥启动给出明确配置指引。**对既有部署零影响**（不配密钥
+  即明文，插件读取契约不变）。
+
+**核实后的判断修正（重要）**：
+- 原判断「失败分类缺持久化与跨请求过滤」**不成立**——`pool.stateAccount` 已持久化
+  `Until/CoolKind/Reason/DegradeUntil/ConsecutiveFails/SoftStreak/ModelDailyTokens`，
+  `cappedSoftUntilLocked` 也已实现「上游 resetAt vs 默认退避」的截断优先级。
+  真正缺的只是 magpie `Rest.By` 那种**结构化的「谁决定的」字段**（现在 `Reason` 是
+  自由文本），价值有限，降级为观察项。
+
+**已完成（本轮 2026-12-02 第二项）**：
+- **TTFT 三段分解**：`reqlog.Event` 新增 `own_ms` / `retried_ms` / `upstream_ms`，
+  在 `handler_chat.go` 的 `attemptStarted` 处打点（首跳时刻 + 轮转累计等待）。
+  `chatStat` 加 `firstAttemptAt` / `rotateWaiting` / `lastAttemptAt` 三字段。
+
+**核实后判定「不做」（不是遗漏，是判断）**：
+- **`holdWriter`（首字节后缓冲后切换）不做**。核实结论：wb2api 的
+  `ChatStreamContext` 读完响应头才返回，`status >= 400` 时**尚未向客户端写任何字节**，
+  直接换号——magpie `holdWriter` 的「首字节前切换」目标已天然满足。而首字节后
+  （200 已开流中断）想切换只能全量缓冲整条流，代价是**每条请求的 TTFT 都变差**，
+  与流式 LLM 产品的核心体验直接冲突。wb2api 现状（error 帧 + `[DONE]` 兜底）是正确的取舍。
+- **`req/served` 双轨不做**。核实结论：`reqlog.Event.Model` 已记请求侧模型、
+  `usage.bucket` 已记上游裸模型名 + realm + rate，两侧都落盘了，只是不在同一条记录里。
+
+**待做**：
+- ✅ `mk()` 已手工搬入主工作区（2026-12-02，未等发版——因两处改动区块不重叠，已验证安全）。
+  搬入内容：app.js 头部 `mk/mkProps/applyProps/appendAny` 四函数 + `toastAction` 替换 +
+  `frontend_ratchet_test.go`。验证：30 包全绿、两个守卫测试过、`innerHTML` 基线仍 79。
+  **不再需要 merge `feat/el-factory`**——分支仅作历史留存，可行时删除。
+- ⚠️ 曾经的风险记录（供将来参考）：直接 `git merge feat/el-factory` 会因主工作区
+  `app.js` 未提交、Git 走 ort 策略整文件取一侧而**静默丢失 mk()**（实测验证过）。
+  有未提交改动时永远不要依赖 merge 搬同一文件的双向改动。
+
+**第二梯队（值得做，要排期）**：
+- 失败分类 → 持久化 `Rest{Why, Until, By}` 表（`classify.go` 已有分类，缺持久化与跨请求过滤；`By` 记录"谁决定的"：vendor 说的时间 > Retry-After > 窗口重置 > 用户配置 > 默认）。
+- `holdWriter` 未发首字节才切换（现有 `MaxRotate=3` 轮换之上多一层缓冲）。
+- 凭据加密：`auths/*.json` 明文，agent-account-hub 的 `store/crypto.go` `sealCredential` 可直接移植；跨进程 refresh 锁用 `filelock.Mutex` + 拿锁后 double-check。
+- 用量账本三元模型字段：`req/served/wire` + TTFT 分解为 `own_ms`（网关自身）/ `retried_ms` / `queued_ms`（`reqlog.Event` 已有 `duration_ms/ttfb_ms`，补字段即可）。
+
+**明确不做**（magpie 有但不适合本仓库）：星型 IR 协议互转（单上游是纯成本）、Wails 桌面壳、Bun 插件系统、Playwright 回归矩阵、ML 脱敏。
 
 ### ✅ 前端排版修复已上线（2026-11-19，A 机 1.22.1-panel）
 
