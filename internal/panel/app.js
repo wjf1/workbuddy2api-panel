@@ -18,6 +18,68 @@ function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return n
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 存不了就算了 */ } }
 let pollLastOKAt = 0; // 最近一次轮询成功时刻（离线指示用）
 
+/* ── mk()：DOM 工厂（新代码优先用这个，别再拼 innerHTML）──────────────
+   text 一律走 textContent，用户/服务端数据从结构上不可能变成 HTML——XSS 防护
+   不再依赖"每处都记得调 esc()"。参照 yetone/magpie（其 app.js 24903 行只有 7 处
+   innerHTML 且全是 SVG 常量）。本文件既有的 innerHTML 已逐行核过转义
+   （见 frontend_ratchet_test.go 的 TestAppJSServerFieldsEscaped），不强制迁移；但新写
+   的渲染一律用 mk()，innerHTML 总数由 TestAppJSInnerHTMLRatchet 锁住只能减不能增。
+
+   为什么不叫 el()（magpie 的名字）：本文件已有 10 处局部变量 `const el = ...`，
+   同名会被遮蔽——那 10 个函数里调 el('div') 会拿到 DOM 元素而非工厂，报
+   "el is not a function"。mk 零冲突。
+
+   用法：
+     mk('span', 'chip-meta', 'Free')                      → <span class="chip-meta">Free</span>
+     mk('td', { class: 'num', title: uid }, fmtTok(n))    → 属性走 setAttribute
+     mk('div', 'row', [mk('b', '', 'a'), mk('i', '', 'b')]) → 子节点数组
+     mk('input', { type: 'checkbox', 'data-u': uid })      → 空元素
+     mk('b', '', '无 class 的文本')                         → 省 class 传 ''
+   第二参分派规则（**字符串一律视为 class**，不做魔法猜测——mk('b','hello') 会把 hello
+   当 class，这是故意的：与 magpie 的 el(tag, cls, text) 签名一致，可预测性优先）：
+     string 且非空 → class；plain object → props；数组 / Node / 其它 → 当作 children，
+     此时第三参忽略。
+   mkProps 等价于 mk 但属性必填；appendAny 是子节点分派（string→textContent 不转义）。 */
+function mk(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (typeof cls === 'string') {
+    if (cls) e.className = cls;
+  } else if (cls && typeof cls === 'object' && !Array.isArray(cls) && !(cls instanceof Node)) {
+    applyProps(e, cls);
+  } else if (cls !== undefined && cls !== null) {
+    // 数组 / Node / 其它非对象值：直接当 children，省掉第三参。
+    appendAny(e, cls);
+    return e;
+  }
+  appendAny(e, text);
+  return e;
+}
+/* mkProps：属性必填版，mk('input', {...}, text) 的显式写法。 */
+function mkProps(tag, props, text) {
+  const e = document.createElement(tag);
+  applyProps(e, props);
+  appendAny(e, text);
+  return e;
+}
+function applyProps(e, props) {
+  for (const k in props) {
+    const v = props[k];
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class' || k === 'className') e.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v);
+    else if (k === 'text') e.textContent = v;
+    else if (k.slice(0, 2) === 'on' && typeof v === 'function') e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+}
+/* appendAny：string → textContent；Node → append；数组 → 逐个；null/undefined/false 跳过。 */
+function appendAny(e, v) {
+  if (v === undefined || v === null || v === false) return;
+  if (Array.isArray(v)) { v.forEach(x => appendAny(e, x)); return; }
+  if (v instanceof Node) { e.appendChild(v); return; }
+  e.appendChild(document.createTextNode(String(v)));
+}
+
 /* ── Esc 关闭弹窗（注册表模式）──────────────────────────────────────
    有清理逻辑的弹窗（定时器/轮询/选中态）注册专属 close 函数，其余默认 remove
    class；keyVeil 带 data-lock（鉴权锁，密钥没填不能 Esc 关）。声明置顶：文件
@@ -160,26 +222,19 @@ function toast(msg, cls) {
 /* toastAction 带动作按钮的 toast（移除撤销用）。
    保留 toast() 原签名不变，旧调用点无需改动；超时后按钮消失，不可再撤销。 */
 function toastAction(msg, actionText, fn, ms) {
-  const el = document.createElement('div');
-  el.className = 'tst ok';
-  const span = document.createElement('span');
-  span.textContent = msg;
-  el.appendChild(span);
-  const btn = document.createElement('button');
-  btn.className = 'xs ghost';
-  btn.textContent = actionText;
-  btn.style.marginLeft = '10px';
+  const btn = mk('button', { class: 'xs ghost', style: { marginLeft: '10px' } }, actionText);
   let used = false;
   btn.onclick = async () => {
     if (used) return;
     used = true;
     btn.disabled = true;
-    try { await fn(); el.remove(); }
+    try { await fn(); box.remove(); }
     catch (e) { btn.disabled = false; toast('恢复失败：' + e.message, 'err'); }
   };
-  el.appendChild(btn);
-  $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), ms || 8000);
+  // mk() 迁移示范（原 20 行手动 createElement）：text 走 textContent，结构上免转义。
+  const box = mk('div', 'tst ok', [mk('span', '', msg), btn]);
+  $('toasts').appendChild(box);
+  setTimeout(() => box.remove(), ms || 8000);
 }
 // esc 文本/属性双安全转义。不能只用 div.innerHTML（它转义 <>& 但不转义引号），
 // 否则字符串拼进 HTML 属性（如 title="uid: ..."）时引号可闭合属性并注入事件处理器。

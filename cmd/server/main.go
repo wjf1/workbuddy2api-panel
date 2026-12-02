@@ -94,6 +94,12 @@ func main() {
 	}
 	defer lease.Release()
 
+	// 可选加密：必须在 LoadDir 之前注入，否则加密文件会因"未配密钥"被跳过。
+	auth.SetSecretKey(cfg.SecretKey)
+	if auth.EncryptionEnabled() {
+		logx.Infof("auths 目录启用 AES-256-GCM 加密（secret_key 已配置）")
+	}
+
 	auths, err := auth.LoadDir(cfg.AuthDir)
 	if err != nil {
 		log.Fatalf("load auths: %v", err)
