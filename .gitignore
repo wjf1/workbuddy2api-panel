@@ -29,9 +29,12 @@ backups/
 LOOP.md
 PLAN.md
 SPEC.md
-docs/
+# docs/ 默认忽略（其中有大量个人笔记）；只放行随代码维护的规范文档。
+docs/*
+!docs/code-standards.md
 
-# 设计/计划文档（但 README.md / README.en.md / CONTRIBUTING.md / CHANGELOG.md / HANDOFF.md / AGENTS.md / SECURITY.md 必须进版本库）
+# 设计/计划文档（但 README.md / README.en.md / CONTRIBUTING.md / CHANGELOG.md / HANDOFF.md /
+# AGENTS.md / SECURITY.md / LESSONS.md 必须进版本库）
 *.md
 !README.md
 !README.en.md
@@ -40,6 +43,7 @@ docs/
 !HANDOFF.md
 !AGENTS.md
 !SECURITY.md
+!LESSONS.md
 
 # Windows binaries
 /wb2api.exe
