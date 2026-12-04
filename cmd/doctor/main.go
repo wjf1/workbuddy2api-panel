@@ -30,7 +30,11 @@ import (
 	"github.com/linguo2625469/workbuddy2api-panel/internal/safefile"
 )
 
-const appVersion = "1.22.0-panel"
+// appVersion 自检命令的版本号。必须与 cmd/server 的 appVersion 同值——
+// doctor 是运维侧唯一的「我现在跑的是哪一版」出口，版本号分叉会让人误判
+// 生产实际版本（历史上就分叉过：doctor 停在 1.22.0-panel 而服务端已 1.25.0-panel）。
+// TestAppVersionMatchesServer 钉住这条不变量，发版只改 cmd/server/main.go 一处。
+const appVersion = "1.25.0-panel"
 
 // 退出码。
 const (

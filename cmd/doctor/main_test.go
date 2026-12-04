@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,6 +197,36 @@ func TestDoctorScheduleSummary(t *testing.T) {
 		if !contains(detail, want) {
 			t.Errorf("排程摘要缺 %q，实际 %q", want, detail)
 		}
+	}
+}
+
+// TestAppVersionMatchesServer doctor 与服务端版本号必须同值。
+//
+// doctor 是运维侧唯一能看到「当前跑的是哪一版」的入口（`doctor -json` 的
+// version 字段）。历史上它分叉过：doctor 停在 1.22.0-panel，而服务端早已
+// 1.25.0-panel——排障时 doctor 报的版本是假的，比不报更误导。
+//
+// 真源在 cmd/server/main.go 的 appVersion（CI 也从那里 grep 版本号，见
+// .github/workflows/go-binaries.yml 的「取源码版本号」步骤），因此这里解析
+// 源文件比对：发版只改一处，另一个漏改就在 CI 里红。
+func TestAppVersionMatchesServer(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "server", "main.go"))
+	if err != nil {
+		t.Fatalf("读 cmd/server/main.go 失败: %v", err)
+	}
+	const marker = `const appVersion = "`
+	i := strings.Index(string(raw), marker)
+	if i < 0 {
+		t.Fatal("cmd/server/main.go 里找不到 const appVersion 定义（真源格式变了？）")
+	}
+	rest := string(raw)[i+len(marker):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		t.Fatal("cmd/server/main.go 的 appVersion 定义未闭合")
+	}
+	want := rest[:j]
+	if appVersion != want {
+		t.Fatalf("doctor 版本号 %q 与 cmd/server 的 %q 不一致——发版须两处同步", appVersion, want)
 	}
 }
 
