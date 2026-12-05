@@ -105,9 +105,22 @@ body {
 .nav a {
   display: flex; align-items: center; gap: 10px; padding: 8px 11px; margin-bottom: 2px;
   color: var(--ink-2); text-decoration: none; border-radius: 7px; font-size: var(--fs-md);
+  position: relative; transition: background .15s, color .15s;
 }
 .nav a:hover { background: var(--surface-2); color: var(--ink); }
 .nav a.on { background: var(--accent-soft); color: var(--accent-on-soft); font-weight: 550; }
+/* 激活指示条：左侧 2px 竖条，从 0 展开到自身高度 60%。
+   不做「跨项滑动」的独立元素——那需要 JS 逐次测量各项位置并绝对定位，而导航是
+   固定纵向列表、且窄屏会变成横向滚动条，测量方案在两套布局下都要分支维护。
+   竖条从中心展开同样给出「指示器落在这项上」的读法，且纯 CSS、无 JS 状态。
+   200ms 落在「进入 UI」档位：切换视图本身就是导航动作，指示条与 viewIn 同时发生，
+   两者时长接近才不会互相拖慢。 */
+.nav a::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 2px; height: 0;
+  background: var(--accent); border-radius: 0 2px 2px 0; transform: translateY(-50%);
+  transition: height .2s cubic-bezier(.2, 0, 0, 1);
+}
+.nav a.on::before { height: 60%; }
 .nav a svg { width: 15px; height: 15px; flex: none; opacity: .85; }
 .nav .sig { padding: 12px 16px; border-top: 1px solid var(--line-soft); font-size: var(--fs-sm); color: var(--ink-3); }
 .nav .sig .row { display: flex; align-items: center; gap: 7px; }
@@ -197,13 +210,26 @@ body {
 .topbar .grow { flex: 1; }
 .view { padding: 22px 24px 60px; max-width: 1560px; margin: 0 auto; width: 100%; }
 .view[hidden] { display: none; }
+/* 视图切换入场：只做「淡入 + 极小上移」。不用 WAAPI/View Transitions 是有意的——
+   .view[hidden] 靠 display 切换，过渡跑在「移除 hidden 之后」的那一帧，加了
+   view-transition-name 反而会与 SPA 的 hash 路由互相干扰（浏览器把整页当导航快照，
+   侧栏与顶栏会被一起淡入淡出，而它们在切换中并不变化）。
+   位移取 4px 而非 8~12px：这是数据密集面板，位移越大越像营销页；
+   时长 160ms 落在「状态确认 150ms」档位附近，够短到不拖慢切换手感。 */
+@keyframes viewIn { from { opacity: 0; transform: translateY(4px); } }
+.view:not([hidden]) { animation: viewIn .16s cubic-bezier(.2, 0, 0, 1); }
 
 /* ── 控件 ─────────────────────────────────────────────────────────── */
 button {
   font: inherit; color: var(--ink); background: var(--surface-2);
   border: 1px solid var(--line); border-radius: 7px; padding: 7px 13px; cursor: pointer;
-  transition: border-color .12s, background .12s;
+  transition: border-color .12s, background .12s, transform .08s, filter .12s;
 }
+/* 按压反馈：scale(.97) 持续 80ms 档（瞬时反馈档）。只缩不位移——位移会让按钮在
+   按下瞬间离开指针，松开时又弹回，读起来像"按钮跑了"；缩放则是原地响应。
+   只对 :active 生效、不加在 hover 上：hover 是"可点"提示，按下才是"已收到"。
+   transform 必须进 transition 列表（上面已加），否则按下是瞬切、松开无回弹。 */
+button:active:not(:disabled) { transform: scale(.97); }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent-btn); border-color: var(--accent-btn); color: var(--accent-ink); font-weight: 550; }
@@ -254,6 +280,13 @@ label.fld > .hint { display: block; font-size: var(--fs-sm); color: var(--ink-3)
 .stat .v { font: 600 var(--fs-num)/1.15 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; white-space: nowrap; }
 .stat .k { color: var(--ink-3); font-size: var(--fs-sm); margin-top: 5px; }
 .stat.good .v { color: var(--ok); } .stat.warn .v { color: var(--warn); } .stat.bad .v { color: var(--bad); }
+/* KPI 数值变化提示：不做逐帧数字滚动，只在值真正改变时给一次 600ms 的亮度脉冲。
+   理由：这些数字由 5 秒轮询刷新，逐帧滚动会让几个数字每 5 秒同时乱跳一次——那是
+   噪音不是动感。脉冲只标记「这里变了」，用户视线自然被引过去，而数值本身始终可读。
+   .stat .v 已是 tabular-nums，值变化不会引起横向抖动。
+   脉冲用 filter 而非 opacity/background：filter 不触发布局、且只作用于文字本身。 */
+@keyframes statPulse { 0% { filter: brightness(1.55); } 100% { filter: brightness(1); } }
+.stat .v.changed { animation: statPulse .6s ease-out; }
 
 /* ── 账号概览行（4 KPI + 到期风险 chip）────────────────────────────────
    桌面一行：KPI 占满剩余宽度、chip 贴右且垂直居中。390 断点改为上下堆叠
@@ -402,6 +435,17 @@ label.fld > .hint { display: block; font-size: var(--fs-sm); color: var(--ink-3)
 .acc td { padding: 11px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
 .acc tr:last-child td { border-bottom: none; }
 .acc tbody tr:hover { background: var(--surface-2); }
+/* 账号行入场 stagger：仅在 JS 判定「本次是首次渲染」时给 tbody 加 .enter 类才生效。
+   5 秒轮询会 innerHTML 整体重绘，若无差别挂动画会变成每 5 秒全体重播——所以类名
+   是开关，不是装饰：renderAccounts 首次/切换视图时加，轮询刷新时不加。
+   动画挂在 td 而非 tr 上：tr 的 transform 在部分浏览器里不建立独立层、且本表已有
+   「行内伪元素会被当匿名单元格」的已知坑（见下方 td.mark 注释），只动 td 更稳。
+   延迟上限封 240ms：账号池可能有几十行，线性累加会让最后一行晚到半秒以上，
+   反而像卡顿。`min()` 让 10 行以内逐行错开、更多行一起进场。
+   动画本身 180ms / 6px：行是数据载体，入场要快到不挡读数。 */
+@keyframes accRowIn { from { opacity: 0; transform: translateY(6px); } }
+.acc tbody.enter tr > td { animation: accRowIn .18s cubic-bezier(.2, 0, 0, 1) backwards; }
+.acc tbody.enter tr > td { animation-delay: min(calc(var(--row-i, 0) * 24ms), 240ms); }
 /* 健康色条用真实单元格（td.mark）实现，而不是 tr::before 伪元素：
    伪元素在表格行内会被浏览器当作匿名单元格插入行首，整行内容右移一列、
    与表头错位——窗口越宽列越宽越明显。 */
@@ -658,6 +702,17 @@ legend { font-size: var(--fs-sm); color: var(--ink-3); font-weight: 600; padding
 /* ── 弹层 ─────────────────────────────────────────────────────────── */
 .veil { position: fixed; inset: 0; background: rgba(6,8,13,.62); backdrop-filter: blur(2px); display: none; z-index: 60; }
 .veil.on { display: flex; align-items: center; justify-content: center; padding: 20px; }
+/* 弹窗入场：遮罩淡入 + 弹窗轻微缩放。只做入场，不做退场——
+   退场需要「先跑动画、结束后再 display:none」，而带清理逻辑的弹窗（定时器 / 轮询 /
+   选中态）都在 hideVeil 之外收尾，延迟隐藏会让清理时机与可见状态错位（弹窗还在屏上、
+   轮询已停）。入场覆盖了 90% 的观感，退场瞬时在同类运维面板里也很常见。
+   缩放起点取 .96 而非 .9：后者在 560px 宽的弹窗上是 56px 的尺寸差，明显像"砸下来"；
+   .96 只有 22px，配合 180ms 读起来是「浮现」。
+   display:none → flex 的切换本身就会重启动画，无需 JS 触发。 */
+@keyframes veilIn { from { opacity: 0; } }
+@keyframes dlgIn { from { opacity: 0; transform: scale(.96) translateY(6px); } }
+.veil.on { animation: veilIn .18s ease-out; }
+.veil.on .dlg { animation: dlgIn .18s cubic-bezier(.2, 0, 0, 1); }
 .dlg {
   background: var(--surface); border: 1px solid var(--line); border-radius: 13px;
   width: 560px; max-width: 100%; max-height: 86vh; display: flex; flex-direction: column;
@@ -734,6 +789,15 @@ legend { font-size: var(--fs-sm); color: var(--ink-3); font-weight: 600; padding
   border-radius: 8px; padding: 10px 15px; font-size: var(--fs-base); box-shadow: var(--shadow); max-width: 380px;
 }
 .tst.ok { border-left-color: var(--ok); } .tst.err { border-left-color: var(--bad); }
+/* Toast 入场/退场：从右侧滑入（容器靠右下角，横向位移比纵向更贴合堆叠方向），
+   退场向右淡出。退场用 .out 类而不是直接 remove——移除节点会瞬间抽掉 flex 高度，
+   下方 Toast 跳位；先淡出再移除，剩余 Toast 由 flex 自然补位。
+   入场位移 12px / 220ms：Toast 是「偶发」频率（不是每天上百次的键盘操作），
+   可以有存在感，但不必更长——用户读的是文字，不是动画。 */
+@keyframes tstIn { from { opacity: 0; transform: translateX(12px); } }
+@keyframes tstOut { to { opacity: 0; transform: translateX(12px); } }
+.tst { animation: tstIn .22s cubic-bezier(.2, 0, 0, 1); }
+.tst.out { animation: tstOut .18s ease-in forwards; }
 
 /* 侧栏折叠点 944（原 760）：760 时侧栏还占着 208px，导致 768 视口的表格容器
    只有 480——落在卡片档（<688）而不是文档要求的「减列档 720」。折叠点提到 944
@@ -748,6 +812,10 @@ legend { font-size: var(--fs-sm); color: var(--ink-3); font-weight: 600; padding
   }
   .nav .brand, .nav .sig { display: none; }
   .nav ul { display: flex; padding: 0; gap: 4px; }
+  /* 横向导航下左侧竖条会挤在各项之间、与圆角背景打架——改成底部横条。
+     导航条固定 46px 高，横条贴底 2px，不占内容区高度。 */
+  .nav a::before { left: 8px; right: 8px; top: auto; bottom: 0; width: auto; height: 0; transform: none; border-radius: 2px 2px 0 0; }
+  .nav a.on::before { height: 2px; }
   .stat { border-right: none; border-bottom: 1px solid var(--line-soft); }
 }
   /* ── 用量视图 ─────────────────────────────────────────────────────

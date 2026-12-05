@@ -5,6 +5,85 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（`<主>.<次>.<修订>-panel` 后缀表示 fork 面板增强分支）。
 
 ## [Unreleased]
+### 新增
+
+- **面板交互动效七项（视图切换 / 弹窗入场 / Toast 入退场 / 账号行入场 stagger / KPI 变化脉冲 / 导航指示条 / 按钮按压），纯 CSS 实现**。
+  背景：面板此前全站仅 7 处 `transition`、2 个 `@keyframes`（状态脉冲点 `qpulse`、加载省略号
+  `blink`），视图切换、弹窗、Toast、账号行、KPI 全部是瞬时跳变——功能与设计令牌体系
+  （6 档字号、双主题、对比度实测、tabular-nums）已相当成熟，唯独动效层缺失，观感偏"后台
+  管理模板"。同类对比：Linear / Vercel 用 View Transitions + stagger；Grafana / Datadog
+  （最该参照的数据密集型）克制——图表过渡、Toast 滑入；同赛道 OneAPI / NewAPI 普遍
+  Bootstrap 默认 hover，比本面板更弱。结论：动效是当前性价比最高的升级项。
+
+  技术选型受 CSP 硬约束：`default-src 'none'; script-src 'self'` 禁止任何外部脚本，
+  GSAP / Motion / Lenis 等库一律无法引入（CDN 会被浏览器直接拦截），且 `security_test.go`
+  有专门断言禁止 `unsafe-inline`，不宜为动效放宽策略。实测确认三条可用路径：CSS
+  `@keyframes`（`style-src` 含 `unsafe-inline`，可用）、Web Animations API、View Transitions
+  API。最终采用**零依赖方案**——纯 CSS `@keyframes` + 既有 `prefers-reduced-motion` 兜底，
+  不引入任何库、不动 CSP、不增加请求体积。
+
+  七项动效的具体取舍：
+  - **视图切换**（`viewIn`）：`.view:not([hidden])` 淡入 + 4px 上移，160ms。刻意不用 View
+    Transitions API——`.view[hidden]` 靠 `display` 切换，加 `view-transition-name` 会与 SPA
+    的 hash 路由互相干扰（浏览器把整页当导航快照，侧栏与顶栏被一起淡入淡出，而它们在切换
+    中并不变化）。位移取 4px 而非 8~12px：数据密集面板位移越大越像营销页。
+  - **弹窗入场**（`veilIn` / `dlgIn`）：遮罩淡入 + 弹窗 `scale(.96)` + 6px 上移，180ms。
+    **只做入场不做退场**——退场需"先跑动画、结束后再 `display:none`"，而带清理逻辑的弹窗
+    （定时器 / 轮询 / 选中态）都在 `hideVeil` 之外收尾，延迟隐藏会让清理时机与可见状态错位
+    （弹窗还在屏上、轮询已停）。缩放起点取 .96 而非 .9：后者在 560px 宽弹窗上是 56px 尺寸
+    差，明显像"砸下来"。
+  - **Toast 入退场**（`tstIn` / `tstOut`）：右侧滑入 12px / 220ms，退场加 `.out` 类淡出后再
+    移除。退场分两步是必要的——直接 `remove()` 会瞬间抽掉 flex 高度、下方 Toast 跳位。
+    新增 `tstDismiss(el)` 统一 `toast()` 与 `toastAction()` 两条路径，并对重复调用做了幂等
+    保护（已带 `.out` 直接返回），避免点击"撤销"与超时撞车时二次移除。
+  - **账号行入场 stagger**（`accRowIn`）：淡入 + 6px 上移，180ms，逐行错开 24ms、延迟上限封
+    240ms。**关键设计是 `.enter` 类作为开关而非装饰**——5 秒轮询与筛选走同一条 `innerHTML`
+    整体重绘路径，`quiet` 参数只控制错误提示与 `pollPaused` 闸门、不区分"首次"，所以不能拿它
+    判断。新增模块级 `accRowsShown` 标记：仅首次渲染（或空表→有数据）时加 `.enter`，轮询与
+    筛选重绘一律不加——否则整张表会每 5 秒重播一遍入场。空表不置标记，保证之后首次出现账号
+    时仍会入场。动画挂在 `td` 而非 `tr` 上：本表已有"行内伪元素会被当匿名单元格"的已知坑
+    （见 `td.mark` 注释），只动 `td` 更稳。延迟封顶的理由：账号池可能有几十行，线性累加会让
+    最后一行晚到半秒以上、反而像卡顿。
+  - **KPI 数值变化脉冲**（`statPulse`）：600ms `filter: brightness` 脉冲。**刻意不做逐帧数字
+    滚动**——这些数字由 5 秒轮询刷新，逐帧滚动会让几个数字每 5 秒同时乱跳一次，是噪音不是
+    动感。新增 `setStat(id, val)` 统一赋值：仅在值真正变化时触发，首帧（初始 `-`）不触发
+    （那是页面加载、不是"数据变了"）；触发前 `remove` 类 + 强制回流（`void el.offsetWidth`），
+    否则同名 animation 不会重播。
+  - **导航激活指示条**（`.nav a::before`）：左侧 2px 竖条，激活时展开到自身高度 60%，200ms。
+    **刻意不做"跨项滑动"的独立指示器元素**——那需要 JS 逐次测量各项位置并绝对定位，而导航在
+    ≤944px 会变成横向滚动条，测量方案要在两套布局下分别维护。竖条从中心展开同样给出"指示器
+    落在这项上"的读法，且纯 CSS、无 JS 状态。顺带给 `.nav a` 补上 `transition: background
+    .15s, color .15s`（原先激活态背景与文字色是瞬切）。窄屏（≤944px）下竖条会挤在横向排列的
+    各项之间、与圆角背景打架，改为底部 2px 横条（导航条固定 46px 高，横条贴底不占内容区）。
+  - **按钮按压反馈**：`button:active:not(:disabled)` 做 `scale(.97)`，80ms 档（瞬时反馈）。只缩
+    放不位移——位移会让按钮在按下瞬间离开指针、松开时弹回，读起来像"按钮跑了"；缩放是原地
+    响应。只挂 `:active` 不挂 hover：hover 是"可点"提示，按下才是"已收到"。`transform` 必须进
+    `button` 的 transition 列表，否则按下瞬切、松开无回弹。
+
+  无障碍与回归风险：既有的 `prefers-reduced-motion` 规则（`* { animation: none !important }`）
+  已覆盖全部七个新 keyframes，无需额外规则。**Toast 移除刻意用 `setTimeout` 而非
+  `animationend`**——reduced-motion 下 `animation` 为 `none`、`animationend` 永不触发，依赖它
+  会让 Toast 在无动画偏好的用户屏幕上永久堆积（已实测复现并规避）。
+
+  未做（刻意）：**轮询行级变化高亮**——需跨轮询比对每个账号的状态变化并复用 DOM 节点，而当前
+  是 `innerHTML` 全量重建、账号行含复选框与多个交互按钮（点击靠 `#accBody` 事件委托 +
+  `accSnap`/`accRestore` 焦点保持）。改动会触及行渲染核心，风险高于收益；KPI 脉冲已覆盖
+  "数据变了"的提示需求。
+
+  验证：`go test ./internal/panel/` 全绿（含 `TestIndexHTMLUniqueIDs` id 唯一性、
+  `TestIndexHTMLNoInlineScript` CSP 内联脚本、`TestAppJSSyntax`、`TestAppJSTopLevelSmoke`
+  七视图顶层求值）、`gofmt -l` 空。真实浏览器走查（7864 临时实例，页面版本实测
+  `v1.25.0-panel`，未触碰线上 7863）：7 个 keyframes 与 `tstDismiss` / `setStat` /
+  `accRowsShown` 全部就位；真实点击导航切换视图（`viewIn` 生效、祖先链 `.shell` 校验、7 项中
+  唯一激活项、指示条 22.6px / 未激活 0px、标题同步）；真实输入 api_key 进入面板（`veilIn` /
+  `dlgIn` 生效、`dlg.closest('.veil')` 校验）；`toast()` 与 `toastAction()` 两条路径入场
+  `tstIn` / 退场 `tstOut` / 移除全链路正常；首次渲染 5 行时 `enter` 生效、`--row-i` 0~4、延迟
+  实测 0/24/48/72/96ms、`td` 载体 `accRowIn` 命中、`closest('#accBody')` 祖先链通过；模拟轮询
+  二次渲染 `enter` 移除、`animation: none`；`setStat` 四态（首帧不脉冲 / 值不变不脉冲 / 值变化
+  脉冲 / 连续变化可重复触发）全通过；`animation: none` 模拟 reduced-motion 下 Toast 仍被正常
+  移除不堆积；窄屏 900px 下导航 `flex-direction: row`、指示条自动变为底部 2px 横条（宽 59px、
+  `bottom: 0`、圆角 `2px 2px 0 0`、导航高 46px）。
+
 
 - **一键接入 Agent（对标 magpie 的 Agents 页）**：面板「模型能力」页新增入口，把网关模型目录
   一键接到本机 AI Agent 的配置文件里，不用逐个手输。首批支持 5 个 agent，各自只改必要的键，

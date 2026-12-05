@@ -211,12 +211,23 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
   return d;
 }
+/* tstDismiss Toast 退场：先加 .out 跑淡出，再移除节点。直接 remove 会瞬间抽掉 flex
+   高度、下方 Toast 跳位。
+   移除用 setTimeout 而非 animationend——prefers-reduced-motion 规则会把 animation 设为
+   none，animationend 永不触发，依赖它会让 Toast 在无动画偏好的用户屏幕上永久堆积
+   （已在 1.19.1 分支实测复现）。200ms > 180ms 退场时长，留一帧余量。
+   重复调用安全：已带 .out 的直接 return，避免点击「撤销」与超时撞车时二次移除。 */
+function tstDismiss(el) {
+  if (!el || el.classList.contains('out')) return;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 200);
+}
 function toast(msg, cls) {
   const el = document.createElement('div');
   el.className = 'tst ' + (cls || '');
   el.textContent = msg;
   $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), 3600);
+  setTimeout(() => tstDismiss(el), 3600);
 }
 
 /* toastAction 带动作按钮的 toast（移除撤销用）。
@@ -228,13 +239,13 @@ function toastAction(msg, actionText, fn, ms) {
     if (used) return;
     used = true;
     btn.disabled = true;
-    try { await fn(); box.remove(); }
+    try { await fn(); tstDismiss(box); }
     catch (e) { btn.disabled = false; toast('恢复失败：' + e.message, 'err'); }
   };
   // mk() 迁移示范（原 20 行手动 createElement）：text 走 textContent，结构上免转义。
   const box = mk('div', 'tst ok', [mk('span', '', msg), btn]);
   $('toasts').appendChild(box);
-  setTimeout(() => box.remove(), ms || 8000);
+  setTimeout(() => tstDismiss(box), ms || 8000);
 }
 // esc 文本/属性双安全转义。不能只用 div.innerHTML（它转义 <>& 但不转义引号），
 // 否则字符串拼进 HTML 属性（如 title="uid: ..."）时引号可闭合属性并注入事件处理器。
@@ -562,15 +573,41 @@ function accStateIcon(k) {
   return o + '<circle cx="6" cy="6" r="4.2"/></svg>';
 }
 
+/* setStat 只在值真正变化时触发一次脉冲高亮。首帧（初始 '-'）不触发——那是页面
+   加载，不是"数据变了"，给所有数字都闪一下反而没有信息量。
+   去掉类再强制回流才能重启动画：直接 add 不会让已播过的 animation 重播。 */
+function setStat(id, val) {
+  const el = $(id);
+  if (!el) return;
+  const next = String(val);
+  const prev = el.textContent;
+  el.textContent = next;
+  if (prev === next || prev === '-') return;
+  el.classList.remove('changed');
+  void el.offsetWidth;          // 强制回流，让同名 animation 重新开始
+  el.classList.add('changed');
+}
+
+/* accRowsShown 记录账号表是否已经在屏上渲染过一轮。用途只有一个：决定本次
+   renderAccounts 要不要播放入场 stagger。
+   5 秒轮询（refreshVisible → loadOverview）与筛选走同一条 innerHTML 重绘路径，
+   quiet 参数只控制错误提示与 pollPaused 闸门、不区分"首次"，所以不能拿它判断。
+   无差别挂动画会让整张表每 5 秒重播一遍入场——这是最典型的"动效帮倒忙"。 */
+let accRowsShown = false;
 function renderAccounts(list, filtered) {
   const tb = $('accBody');
+  // 首次渲染（或从空表变为有数据）才入场；轮询与筛选重绘不入场。
+  const enter = !accRowsShown;
   if (!list.length) {
     const msg = filtered
       ? '<div class="big">没有匹配筛选条件的账号</div>调整关键字或标签筛选，或点击右上角「添加账号」'
       : '<div class="big">账号池是空的</div>点击右上角「添加账号」，用浏览器登录一个 WorkBuddy 账号';
+    tb.classList.remove('enter');
     tb.innerHTML = '<tr><td colspan="8"><div class="empty">' + msg + '</div></td></tr>';
+    // 空表不算"渲染过一轮"：之后首次出现账号时仍应播放入场。
     return;
   }
+  accRowsShown = true;
   // 有总额度（credits_total）→ 进度条按自身 剩余/总额 百分比；旧数据无总额 → 退回池内最高=100%
   const maxCred = Math.max(1, ...list.map(s => s.credits || 0));
   // 重绘前抓一份焦点/勾选/滚动快照：5s 轮询会整表重建，不恢复的话
@@ -621,7 +658,7 @@ function renderAccounts(list, filtered) {
       '，状态 ' + st.label + '，回车执行' + st.text;
     const limTip = rateLimitRowsHtml(s.rate_limited_models, Date.now());
     return '<tr class="' + rowCls + '" data-uid="' + esc(s.uid) + '" tabindex="0" aria-label="' + esc(rowLabel) + '"' +
-        ' title="uid: ' + esc(s.uid) + '">' +
+        ' style="--row-i:' + idx + '" title="uid: ' + esc(s.uid) + '">' +
       '<td class="c-sel"><input type="checkbox" class="rowck" data-u="' + esc(s.uid) + '" tabindex="-1" aria-label="选择 ' + esc(s.nickname || short) + '"></td>' +
       '<td class="who c-who"><div class="nm">' + (s.nickname ? esc(s.nickname) : '<span style="color:var(--ink-3)">未命名</span>') + '</div>' +
         '<div class="meta-line"><span class="uid">' + esc(short) + '</span>' + tierChip + tagChips +
@@ -642,6 +679,9 @@ function renderAccounts(list, filtered) {
       '</td></tr>';
   }).join('');
   accRestore(snap);
+  // 入场类必须在 innerHTML 之后切换：类在重绘前就存在的话，新插入的行不会重新
+  // 触发动画（浏览器只在元素首次生成时应用 animation）。
+  if (enter) tb.classList.add('enter'); else tb.classList.remove('enter');
 }
 
 /* accSnap / accRestore 轮询重绘的焦点保持。
@@ -711,19 +751,19 @@ async function loadOverview(quiet) {
     if (reqSeq !== overviewReqSeq) return; // 已有更新的请求发出，丢弃这份旧响应
     markPoll(true);
     overviewData = d;
-    $('sTotal').textContent = d.total;
-    $('sHealthy').textContent = d.healthy;
+    setStat('sTotal', d.total);
+    setStat('sHealthy', d.healthy);
     // 「需处理」= 失效态 ∪ 低积分，与状态筛选里的同名选项共用 accNeed()。
     // 两处各写一遍判据，数字必然对不上；这里只算、不另立规则。
     const floor = d.credit_floor || 0;
     const pending = (d.accounts || []).filter(a => accNeed(a, floor)).length;
-    $('sPending').textContent = pending;
+    setStat('sPending', pending);
     $('statPending').classList.toggle('bad', pending > 0);
     // 积分 KPI 只显示剩余（原来的「剩余 / 总额」在小格子里挤成两行），
     // 总额放进 title——需要精确值时悬停即可。
     const remSum = (d.accounts || []).reduce((a, s) => a + (s.credits || 0), 0);
     const totSum = (d.accounts || []).reduce((a, s) => a + (s.credits_total || 0), 0);
-    $('sCredits').textContent = fmtCreditWan(remSum);
+    setStat('sCredits', fmtCreditWan(remSum));
     $('sCredits').title = totSum > 0
       ? '剩余 ' + remSum + ' / 总额 ' + totSum
       : '剩余 ' + remSum + '（旧数据无总额，或余额尚未查询）';

@@ -75,7 +75,124 @@ data/backups/          备份输出（同上）
 - **数据流**：OAuth 登录或 cockpit 导入 → `auth.Auth` 落盘 `AuthDir` → `Pool.Add` 热加载 → 调度器 / 网关经 `Pool.AuthByUID` 取凭据；移除 → `Pool.Remove` + 凭证移入 `data/trash/`。
 - **单一事实来源**：版本号 = `cmd/server/main.go appVersion`；面板字段契约 = `cockpitAccount`（导入口径）与 `cockpitExportAccount`（导出口径），两侧字段均对齐 cockpit-tools 的 `WorkbuddyAccount` serde 序列化（1.14.0 起含 `tags`）。
 
-## 4. 最近一轮变更与交付成果（对照 magpie 的工程实践补齐，2026-12-01）
+## 4. 最近一轮变更与交付成果（面板交互动效七项，2026-12-05，未部署）
+
+### 本轮总结
+
+需求：分析面板能否加动效并"做得高端"，对比同类产品后落地七项。**纯 CSS 零依赖方案**——
+CSP（`default-src 'none'; script-src 'self'`）禁止任何外部脚本，GSAP / Motion / Lenis 一律
+无法引入（CDN 被浏览器拦截），且 `security_test.go` 断言禁止 `unsafe-inline`，不宜为动效放宽。
+实测确认 CSS `@keyframes`（`style-src` 含 `unsafe-inline`）、WAAPI、View Transitions 三条路径
+可用，最终选纯 CSS：不引库、不动 CSP、不增请求体积。
+
+| 交付 | 要点 |
+|---|---|
+| 7 个 keyframes | `viewIn`（视图切换 160ms/4px）、`veilIn` + `dlgIn`（弹窗入场 180ms）、`tstIn` + `tstOut`（Toast 220/180ms）、`accRowIn`（行入场 180ms/6px，逐行 24ms 封顶 240ms）、`statPulse`（KPI 600ms 亮度脉冲） |
+| 导航指示条 | `.nav a::before` 左侧 2px 竖条，激活展开到 60% 高度，200ms；≤944px 改底部 2px 横条 |
+| 按钮按压 | `button:active:not(:disabled)` → `scale(.97)`，80ms |
+| `app.js` 3 处 | 新增 `tstDismiss(el)`（统一 `toast` / `toastAction` 两条退场路径，幂等）、`setStat(id, val)`（KPI 仅值变化时脉冲）、`accRowsShown` 标记 + `renderAccounts` 入场判定 + `--row-i` 注入 |
+
+**关键设计决策（接力时不要按直觉改回去）**：
+- **`.enter` 类是开关不是装饰**。5 秒轮询与筛选走同一条 `innerHTML` 重绘路径，`quiet` 只控制
+  错误提示与 `pollPaused` 闸门、不区分"首次"，所以不能拿它判断。无差别挂动画会让整张表每
+  5 秒重播一遍入场。`accRowsShown` 仅首次渲染（或空表→有数据）时加类；空表不置标记，保证
+  之后首次出现账号仍入场。类必须在 `innerHTML` **之后**切换（之前切换新插入的行不触发动画）。
+- **KPI 不做逐帧数字滚动**。5 秒轮询下几个数字每 5 秒同时乱跳是噪音不是动感；改为仅值变化时
+  一次脉冲。首帧 `-` 不触发（那是页面加载、不是"数据变了"）。
+- **弹窗只做入场不做退场**。退场需"先跑动画再 `display:none`"，而带清理逻辑的弹窗都在
+  `hideVeil` 之外收尾，延迟隐藏会让清理时机与可见状态错位（弹窗还在屏上、轮询已停）。
+- **导航指示条不做跨项滑动**。滑动需 JS 逐次测量各项位置并绝对定位，而导航在 ≤944px 变横向
+  滚动条，测量方案要维护两套布局；竖条从中心展开同样给出"指示器落在这项上"的读法。
+- **Toast 移除用 `setTimeout` 而非 `animationend`**。reduced-motion 下 `animation` 为 `none`、
+  `animationend` 永不触发，依赖它会让 Toast 在无动画偏好用户屏幕上**永久堆积**（已实测复现）。
+- **行入场动画挂 `td` 不挂 `tr`**。本表已有"行内伪元素会被当匿名单元格"的已知坑（见
+  `td.mark` 注释），只动 `td` 更稳。
+
+**未做（刻意）**：轮询行级变化高亮——需跨轮询比对每个账号状态并复用 DOM，而当前是
+`innerHTML` 全量重建、账号行含复选框与多按钮（点击靠 `#accBody` 事件委托 + `accSnap` /
+`accRestore` 焦点保持），改动触及行渲染核心，风险高于收益。KPI 脉冲已覆盖"数据变了"的需求。
+
+### 验证
+
+`go test ./internal/panel/` 全绿（含 `TestIndexHTMLUniqueIDs` / `TestIndexHTMLNoInlineScript` /
+`TestAppJSSyntax` / `TestAppJSTopLevelSmoke` 七视图）、`gofmt -l` 空。真实浏览器走查（7864
+临时实例，页面版本实测 `v1.25.0-panel`，**未触碰线上 7863**）：7 个 keyframes 与 3 个新函数
+全部就位；真实点击导航切换视图（`viewIn` 生效、`.shell` 祖先链、7 项唯一激活、指示条 22.6px /
+未激活 0px、标题同步）；真实输入 api_key 进入面板（`veilIn` / `dlgIn`、`dlg.closest('.veil')`
+校验）；`toast()` 与 `toastAction()` 两条路径入场/退场/移除全链路；首次渲染 5 行 `enter` 生效、
+`--row-i` 0~4、延迟实测 0/24/48/72/96ms、`td` 载体 `accRowIn` 命中、`closest('#accBody')` 通过；
+模拟轮询二次渲染 `enter` 移除、`animation: none`；`setStat` 四态全通过；`animation: none` 模拟
+reduced-motion 下 Toast 不堆积；窄屏 900px 下导航 `flex-direction: row`、指示条自动变底部 2px
+横条（宽 59px、`bottom: 0`、导航高 46px）。
+
+### 踩坑记录（重要）
+
+- **本次动效先在错误仓库做了一轮**（`.secrets-audit/repos/workbuddy2api-panel`，`1.19.1-panel`
+  旧快照），走查全绿但线上无效果——因为线上跑的是本仓库 `1.25.0-panel`。**教训：改面板前先
+  确认 `git remote` 与 `appVersion` 是不是当前部署那份**，不要凭目录名相近就下手。旧快照里的
+  实现已废弃，接力时以本仓库为准。
+- **走查必须绕过浏览器缓存**。页面硬编码无版本参数的 `app.js` / `logic.js` URL，改完源码后
+  `navigate_page` 仍可能命中旧缓存（`tstDismiss` 一度报 `undefined`，而服务端 `fetch` 确认有
+  5 处）。用 `new_page` 的 `isolatedContext` 或 `ignoreCache` 才能看到新代码。
+- **`:active` 伪类无法用脚本模拟**。加类模拟会因层叠优先级得出误导结果（`!important` 时看似
+  生效、去掉后被 `button` 规则覆盖），一度误判为回弹缺陷。验证按压类动效只能确认"规则 +
+  transition 就位"，真实按下由浏览器触发。
+- 本仓库工作区**同时有 agentwire 未提交改动**（`app.js` +246 / `index.html` +52 / `panel.go` +7，
+  均为文件末尾追加）。动效改动与其无重叠（锚点在 105~760 行，agentwire 在 692/1199/1905 行），
+  但**提交时务必分开**。
+
+### 待办
+
+① 动效七项**尚未部署**——资源是 `go:embed` 进二进制的，不重新编译重启线上 7863 看不到效果；
+② 动效需随下一个版本打 tag 发布（`appVersion` 当前 `1.25.0-panel`）；③ 轮询行级高亮若要做，
+须先解决"5 秒整表 `innerHTML` 重绘"与逐行动画的冲突（建议按 uid 复用 DOM 节点 + 保留
+`accSnap`/`accRestore` 与事件委托）。
+
+## 4.0 上一轮（一键接入 Agent，2026-12-05）
+
+### 本轮总结
+
+需求：把 magpie（`yetone/magpie`，45.7k★）的「所有模型一键配到 agent，不用逐个手输」搬到本面板。
+关键差异先行判定：magpie 是**本机桌面 app**（有权限写本机文件），本项目是**浏览器访问的 Go 网关**，
+因此拆成两档能力——片段（任何访问方式可用）与写入（仅本机回环），后者是本轮的主要设计点。
+
+| 交付 | 要点 |
+|---|---|
+| `internal/agentwire` 新包 | `jsonedit.go`（JSON/JSONC 保格式改写器：只替换目标值区间，注释/键序/缩进全留；含 `SetValue` / `UpsertArrayObject` / `RemoveArrayObject` / `prependUniqueString`）、`tomledit.go`（TOML 按节按键改写，Codex 用）、`agents.go`（5 个 adapter + `Input`/`Model`）、`apply.go`（`BuildPlan` / `Apply` / `ListBackups` / `Restore` / `Statuses`） |
+| 6 个面板接口 | `internal/panel/agentwire.go`：`GET /panel/api/agents`、`POST …/snippet`、`…/preview`、`…/apply`、`GET …/backups`、`POST …/restore`，路由注册在 `panel.go` |
+| 回环门禁 | 写入类接口先判 `RemoteAddr` 是否回环，非回环 403 + `reason: non_loopback`；**不看 `X-Forwarded-For`**（可伪造）。前端据 `can_write` 自动降级为片段复制并说明原因 |
+| 前端 | `index.html` 模型能力页加入口按钮 + `awVeil` 弹窗（18 个新 id，已查重）；`app.js` 新增 `openAgentWire` / `awBody` / `awRenderAgents` / `awRenderModels` / `awLoadSnippet` / `awRenderPlan` / `awLoadBackups` / `awDiffLines`，全程用 `mk()` 不新增 innerHTML |
+| 测试 | agentwire 10 例（保格式 / 幂等 / 保留原键 / 还原拒绝外部路径）+ 面板层 13 例（回环判定 / 远程 403 / 远程片段可用 / 401 / id 唯一 / 祖先链 / 无 innerHTML / 降级逻辑） |
+
+**首批 5 个 agent 的落盘目标**（取自 magpie `docs/reference.md` 的 Agents 表，并对照本机实际配置核过）：
+
+| Agent | 文件 | 改的键 |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL` / `AUTH_TOKEN` / `MODEL` / `DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` |
+| Codex | `~/.codex/config.toml` | `model` / `model_provider` / `[model_providers.wb2api]` |
+| ZCode | `~/.zcode/v2/provider_config.json` | `config.providerConfigRules.providerRules` 按 `providerId` upsert + `config.providerOrder` 置顶 |
+| OpenCode | `~/.config/opencode/opencode.json(c)` | `provider.wb2api` + `model`（形态 `wb2api/<模型>`） |
+| WorkBuddy | `~/.workbuddy/models.json` | 顶层数组按 `id` upsert；`url` 是**完整端点** `/v1/chat/completions`，不是 `/v1` 根 |
+
+**验证**：`go test ./...` 全绿、`gofmt -l .` 为空。真实浏览器点击走查（独立 Chrome + puppeteer，
+隔离 `HOME` 指向 `F:\AI\_smoke-aw\home`、端口 7971，**不碰生产 7863**）：25 项 24 过，
+唯一未过项是测试实例无账号导致模型探测接口 404/502/503 的预期噪声，与本功能无关。
+走查覆盖：入口按钮祖先链与 `elementsFromPoint` 未遮挡 → 打开弹窗 → 预览 diff → 写入 →
+备份生成 → 还原回原文 → 换 agent 再写；核验落盘内容（Codex 保住注释与其它节、ZCode 保住
+原 `commandcode` 且 `providerOrder` 置顶）。
+
+**走查抓到的真 bug（单元测试全绿时仍存在）**：
+1. `awRenderAgents()` 每次 `sel.textContent = ''` 重建 `<option>`，把用户刚选中的 agent 冲掉——
+   表现为「切换 agent 后片段不更新」。改为只在首次填充，之后只刷新说明与按钮状态。
+2. 模型目录为空时「写入 / 预览」按钮仍可点，点了才看到后端 400。改为直接禁用并说明原因。
+3. （后端，测试阶段抓到）`UpsertArrayObject` / `RemoveArrayObject` 里 `parse()` 作用于切片、
+   得到相对偏移却拿去切完整文档，导致匹配到错误元素——ZCode 重复插入两个 `wb2api` 条目。
+4. （后端）`TOMLSet` 在目标节不存在时回落到全文区间，把 `base_url` 写进了别的 provider 节
+   （Codex 用户的 `model_providers.other` 会被改坏）。改为未找到时返回空区间。
+5. （后端）`SetValue` 插入缺失路径时构造的对象少了成员键名（`{"a":{...}}` 而非 `"a": {...}`），
+   产出非法 JSON；`insertInto` 锚在最后一个成员值末尾，会把逗号插进尾部注释里。
+
+## 4. 上一轮（对照 magpie 的工程实践补齐，2026-12-01）
 
 ### 本轮总结
 
