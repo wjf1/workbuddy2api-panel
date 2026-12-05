@@ -267,6 +267,8 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 			softStreak:               s.SoftStreak,
 			sessionDeadFails:         s.SessionDeadFails,
 			consecutiveFails:         s.ConsecutiveFails,
+			renewDead:                s.RenewDead,
+			accessExpires:            s.AccessExpires,
 			dailyDay:                 s.DailyDay,
 			dailyTokens:              s.DailyTokens,
 			dailyCreditMilli:         s.DailyCreditMilli,
@@ -291,6 +293,13 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 		if s.BreakerUntil != nil && now.Before(*s.BreakerUntil) {
 			e.breakerUntil = *s.BreakerUntil
 			e.retryCount = s.RetryCount
+		}
+		// 不可续期标记惰性清洗：只有「AT 仍未过期」才恢复。AT 已过期时该号已彻底
+		// 不可用（renew_dead 的语义就是「靠剩余 AT 寿命撑着」），标记无意义，
+		// 应交给禁用/重登路径，不在这里复活一个假的倒计时。
+		if e.renewDead && (e.accessExpires.IsZero() || !now.Before(e.accessExpires)) {
+			e.renewDead = false
+			e.accessExpires = time.Time{}
 		}
 		// 连败降权：未过期才恢复（过期/零值不写不复活）。
 		if s.DegradeUntil != nil && now.Before(*s.DegradeUntil) {
@@ -361,6 +370,8 @@ func (p *Pool) stateOverviewLocked() stateFile {
 			SoftStreak:               e.softStreak,
 			SessionDeadFails:         e.sessionDeadFails,
 			ConsecutiveFails:         e.consecutiveFails,
+			RenewDead:                e.renewDead,
+			AccessExpires:            e.accessExpires,
 			DailyDay:                 e.dailyDay,
 			DailyTokens:              e.dailyTokens,
 			DailyCreditMilli:         e.dailyCreditMilli,

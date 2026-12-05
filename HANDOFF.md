@@ -5,7 +5,7 @@
 ## 1. 项目概况与当前状态
 
 - **定位**：把腾讯 CodeBuddy（WorkBuddy）账号变成 OpenAI 兼容 API 的**多账号网关**，附 Web 管理面板。本项目是 [Sliverkiss/workbuddy2api](https://github.com/Sliverkiss/workbuddy2api) 的增强 fork（上游已删库，本分支独立演进）。
-- **当前版本**：`1.25.0-panel`（2026-12-02 **对照 magpie 的工程基建版**：七项能力落地——**凭据可选加密**（AES-256-GCM 信封 + 存量明文迁移 + 明文 .bak 清理）、**测试禁网沙箱**（internal/testenv，接入 server/upstream/panel 三包）、**静态资源内容指纹缓存**（ETag + ?v= + immutable，根除半新半旧界面）、**TTFT 三段分解**（own_ms/retried_ms/upstream_ms）、**mk() DOM 工厂 + innerHTML 棘轮守卫**（基线 79 只减不增）、**LESSONS.md 三段式 24 条 + docs/code-standards.md 五张表**（AGENTS.md 瘦身为索引）、**一键自动更新**（internal/updater 760 行，minisign 验签 + 试运行替换 + .bak 回滚）；顺带修 Anthropic 缓存命中恒为 0 与 .gitignore 白名单吞新文档两个静默缺陷。全量 30 包绿。详见 §4。上一版 `1.24.0-panel`（2026-11-26 **前后端深度审计与竞品对齐版**：五批次共 13 项落地——快修 6 项（导入 zip 炸弹五道防线、轮询竞态/卡死、usage 幂等、pool 全局随机源）+ 兼容性 4 项（stream_options.include_usage 契约、Responses 错误形态转换与台账补齐、日志增量渲染、裸 fetch 归一）+ 竞品对齐 3 项（IP/模型双白名单、扫码批量纳管 1..10 会话聚合轮询、key_groups 密钥分组分发含组内模型白名单与组级 RPM 限流）。新增 3 测试文件 22 用例，全量 28 包绿。详见 §4。上一版 `1.23.1-panel`（2026-11-23 **会员档位端点迁移修复版**：上游 CN 侧 `/v2/billing/meter/get-user-resource-summary` 已下线（POST/GET 均 404 Route Not Found），摘要端点改用无 `/v2` 路径并保留 404 兜底，401/403 不兜底；同族余额 / 签到 / report 的 `/v2` 路径实测仍在、未改动；新增 4 例测试，全量 28 包绿。详见 §1「会员档位 404 修复（2026-11-23）」。上一版 `1.23.0-panel`（2026-11-19 **积分到期分布体验版**：KPI 摘要卡（7/14/30 天到期 / 未用总量 / 7 天高危账号 TOP3，7 天 >10% 染红）+ 双行 Y 轴（MM/DD + 剩 N 天，≤3 天染红）+ 合计阈值染色（≥1500 红 / ≥800 黄）+ 数据新鲜度时间戳 + 自定义 tooltip（80ms、含占本行占比）+ 图例 solo/Shift 多选/Esc 过滤 + 按金额排序与 ≤7 天视图；**纯前端零后端改动**，28 包全绿 + logic 139 断言 + 3 条 HTML 守卫；A 机生产已部署验证（KPI 卡实测可见）。详见 §4.1.2–§4.1.4。上一版 `1.22.1-panel`（2026-11-19 **面板排版修复版**：账号池操作列 88→120px 治「⋯」按钮被裁、新增 `.tbl-wrap thead th { top: 0 }` + 模型表 `scroll-y` 容器化治「表头压首行」、`--topbar-h` 62→67px 对齐实测顶栏；顺带修 CI 常红——1.22.0 引入 blackcat 时漏更新「全禁用零上游调用」用例，test/race 两个 job 一直挂、build/publish 一直 skipped。28 包全绿 + 3 条 HTML 布局回归测试（已反向验证）。详见 §4.1.1）。上一版 `1.22.0-panel`（2026-11-16 **截断续写与门面版**：R2-2 续写救援四件套全部落地——**截断自动续写**（多段拼一条连续 SSE，最多 8 段、累计上限=档位下限×4）、**断流盲重试**、**预告句救援**（narration）、**安全续写**（toolonly，只采纳工具调用）、**流式空截断救援**（starved 流式版，补齐 1.20.0 只做非流式的缺口）；配套新增 `upstream/output_budget.go`（输出预算下限，治「思考吃光共用额度」）、**签到启动补跑 + runstamps 去重**、**`cmd/doctor` 自检命令**、**`README.en.md` 英文版 + `CONTRIBUTING.md` + TOC + 三步快速开始**；修复 README 章节标题错位。门禁 28 包全绿 / 新增 36 例测试。详见 §4.1。上一版 `1.20.0-panel`（2026-11-10 **上游对齐版**：确立 `misakano7545/workbuddy2api-panel` 为事实参照上游并新增 `docs/UPSTREAM-ALIGNMENT.md` 路线文档；完成 5 项——**11140 风控连坐保护**（命中即停手 + 窗内 2 号被限暂停全池）、**jsonscan 零分配扫描**（200KB body 34 倍提速）、**OpenAI Responses API**（`/v1/responses`，Codex CLI 可直连）、**思考吃光预算的空回复救援**（同额度关思考重发）、**手动补跑排程 + 管理操作审计**；2 项延后：`upstreamhealth` 劣化告警、`busy` 预检端点（本仓已有部分覆盖）。全量 27 包绿）。上一版 1.19.3（2026-11-10 **不安全绑定写保护版**：监听非回环 + `api_key` 为空时写方法一律 405（`cmd/server/insecure_write_guard.go`，15 例测试钉子）、go.mod go directive 1.22.5 → 1.27.0、新增 gitleaks CI、根级 AGENTS.md 入库；**设了 `api_key` 或监听回环时零行为变更**，详见 §4.0.0）；上一版 1.19.2（2026-11-04 **账号池界面重构版**：首屏 KPI 6→4 格、到期卡改 44px chip + 抽屉（首行 y 1672→245）、表格 9→8 列与 `table-layout:fixed`、行内按钮 7–8→2、行高锁 56、轮询焦点保持、容器查询替代视口断点、筛选六态 + 四档排序、批量并发 2 且带 `role=progressbar` 进度与「停止」、8 秒撤销、站内确认弹窗 `#confirmVeil`、caption/label/`role=menu`/indeterminate 无障碍补齐；顺带修 `#accTable` 表头吸附失效与浅色 `--warn` 对比度。**纯前端、零后端改动**，详见 §4。**本版同时抹平了版本号分叉**：`v1.19.1` 的 Release 二进制由 tag 前移生成、不含账号池改动，从 `1.19.2` 起版本号重新能唯一标识产物）；上一版 1.19.1（请求改写补丁：tools schema `$ref/$defs` 解引用，修上游 11133；该版 Release 为 tag 前移产物，与生产曾运行的 `1.19.1-panel` 同名不同物）；上一版 1.19.0（2026-10-26 **加固、可观测与测试基线版**，累计 59 个提交：P0 修 SSE 心跳与错误路径并发写 header map 的进程级 fatal + 三个 opt-in 运维开关（入站限流 `rate_limit_rps`、请求体上限 `max_body_mb`、诊断监听 `debug_addr`）+ 出站元数据剥除 `strip_tool_metadata` + 状态快照单调 `revision` + `internal/logx` 分级日志门面（全仓 255 处迁移）+ 面板字号令牌与表头吸附 + 上游错误码映射收敛为单表 + `client.go`/`handler.go` 按职责拆分 + gofmt/LF/CI 门禁 + panel 覆盖率 33.0%→49.4%；**全部新开关默认关闭或零行为变更，升级不改变现有部署语义**）；上一版 1.18.3（2026-10-24 账号池排版清理批：**操作列左对齐修复竖向错位**（右对齐时「签到」起始 x 逐行漂移 ~80px；现签到/余额/任务/标签/变体槽各占稳定竖列、移除 margin-left:auto 钉右）+ 账号池头部工具栏统一紧凑规格（input.xs 新增 + select.xs 补 1px 上下内边距，三控件实测同高 27.7px）+ inline margin 移除统一 gap 12px + 空 #accNote 不占位 + **窄屏（≤860px）卡片头部 flex-wrap 修复工具栏被 overflow:hidden 裁切 319px 的功能缺陷** + 回收站弹窗 footer 按钮同高 + 趋势 footer tabular-nums）；上一版 1.18.2（2026-10-24 审查收尾批：Esc 关弹窗 + 默认值对账快照测试 + 窄屏列降级 + 对比度；**其余审查留档项已评估搁置**（见 §4 决策））；上一版 1.18.1（2026-10-24 审查第二批：安全三件（/status 脱敏/dump 保留/头白名单）+ /status 可观测三组（guards/persist_health/keepalive）+ 噪声治理 + reqlog 早停 + 前端体验批）；上一版 1.18.0（2026-10-24 全面代码审查后第一批：P0 正确性 12 项 + P1 局部性能 3 项；SSE 竞态为首）；上一版 1.17.1（2026-10-24 出厂默认对齐生产验证值：smart 保活 / 余额刷新 10 分钟 / 积分保底 150——**默认值变更，未显式配置的部署升级即生效**；A 机生产无需升级；上一版 1.17.0（2026-10-24 对标 P1 四项：模型降级路由 / 每日限额护栏三件套 / 余额趋势视图 / 会员档位显示；上一版 1.16.1（2026-10-24 对标 hub/misakano 的流式稳定性加固：SSE 空闲心跳双路径 + chunk id 整流 + 签到误判回归钉子；上一版 1.16.0（2026-10-24 发布「会话失效恢复与防复发」：死号一键重登 / 批量判死告警 / RT 轮换审计与外部双花检测 / auths 租约锁 / 任务时点抖动 / smart 智能保活 / 死号探活，八模块全量落地并过沙箱+UI 真实点击走查；**生产两机仍为 1.15.7，升级待办见 §5**。上一版 `1.15.7-panel`（`cmd/server/main.go` 的 `appVersion` 常量，透出到 `/panel/api/overview`）。生产已于 **2026-10-23 16:43** 切到该版本并验收通过（面板 `overview.version` 实测 `1.15.7-panel`，healthz `17 total / 10 healthy / 7 disabled`，`/v1/chat/completions` 真实出 content）。**注意**：16:43 那次重启是直接拉起进程完成的（当时沙箱把 `schtasks.exe` 列入程序黑名单、WMI `Win32_Process.Create` 亦被拦截），进程一度属登录用户而非 SYSTEM；**2026-10-23 17:55 已切回计划任务托管**——停会话实例 → `Start-ScheduledTask -TaskName "wb2api"`（该 cmdlet 不走 `schtasks.exe`，是被黑名单时的可用替代路径），新实例 PID 5496、身份 `NT AUTHORITY\SYSTEM`、监听 `::7863`，`/panel/`、`/panel/api/overview`（17 账号 / 11 启用）、`/panel/api/login/regions` 均 200。本机任务的开机自启延迟以任务定义 `wb2api-task.xml` 为准是 **`PT30S`**（旧文写的 `PT20S` 系机器 A 的 `WorkBuddy2API` 任务口径）。**机器 A（`DESKTOP-DVFFB09`）已于 2026-10-24 00:01 同步切到 `1.15.7-panel` 并验收通过**（healthz 16/17、`overview.version` 实测一致，过程见 §5 首条）——至此两台机器生产均为 1.15.7。
+- **当前版本**：`1.27.0-panel`（2026-12-05 **不可续期识别版**：上游批量吊销 refresh token 而 access token 仍未过期的中间态单独建模为 `renew_dead` + `access_expires` 倒计时，三处判死点统一接入、持久化且恢复时惰性清洗、面板行内显示「不可续期 · 剩余 N 天」；同时修 `RunKeepaliveNow` 跳过禁用号与注释矛盾的缺陷——手动「全部保活」现覆盖禁用号，成为对已判死号当场求证上游的唯一通道。新增 6 例测试，全量 30 包绿。详见 §4）。上一版 `1.26.0-panel`（2026-12-05 面板交互动效七项）。上一版 `1.25.0-panel`（2026-12-02 **对照 magpie 的工程基建版**：七项能力落地——**凭据可选加密**（AES-256-GCM 信封 + 存量明文迁移 + 明文 .bak 清理）、**测试禁网沙箱**（internal/testenv，接入 server/upstream/panel 三包）、**静态资源内容指纹缓存**（ETag + ?v= + immutable，根除半新半旧界面）、**TTFT 三段分解**（own_ms/retried_ms/upstream_ms）、**mk() DOM 工厂 + innerHTML 棘轮守卫**（基线 79 只减不增）、**LESSONS.md 三段式 24 条 + docs/code-standards.md 五张表**（AGENTS.md 瘦身为索引）、**一键自动更新**（internal/updater 760 行，minisign 验签 + 试运行替换 + .bak 回滚）；顺带修 Anthropic 缓存命中恒为 0 与 .gitignore 白名单吞新文档两个静默缺陷。全量 30 包绿。详见 §4。上一版 `1.24.0-panel`（2026-11-26 **前后端深度审计与竞品对齐版**：五批次共 13 项落地——快修 6 项（导入 zip 炸弹五道防线、轮询竞态/卡死、usage 幂等、pool 全局随机源）+ 兼容性 4 项（stream_options.include_usage 契约、Responses 错误形态转换与台账补齐、日志增量渲染、裸 fetch 归一）+ 竞品对齐 3 项（IP/模型双白名单、扫码批量纳管 1..10 会话聚合轮询、key_groups 密钥分组分发含组内模型白名单与组级 RPM 限流）。新增 3 测试文件 22 用例，全量 28 包绿。详见 §4。上一版 `1.23.1-panel`（2026-11-23 **会员档位端点迁移修复版**：上游 CN 侧 `/v2/billing/meter/get-user-resource-summary` 已下线（POST/GET 均 404 Route Not Found），摘要端点改用无 `/v2` 路径并保留 404 兜底，401/403 不兜底；同族余额 / 签到 / report 的 `/v2` 路径实测仍在、未改动；新增 4 例测试，全量 28 包绿。详见 §1「会员档位 404 修复（2026-11-23）」。上一版 `1.23.0-panel`（2026-11-19 **积分到期分布体验版**：KPI 摘要卡（7/14/30 天到期 / 未用总量 / 7 天高危账号 TOP3，7 天 >10% 染红）+ 双行 Y 轴（MM/DD + 剩 N 天，≤3 天染红）+ 合计阈值染色（≥1500 红 / ≥800 黄）+ 数据新鲜度时间戳 + 自定义 tooltip（80ms、含占本行占比）+ 图例 solo/Shift 多选/Esc 过滤 + 按金额排序与 ≤7 天视图；**纯前端零后端改动**，28 包全绿 + logic 139 断言 + 3 条 HTML 守卫；A 机生产已部署验证（KPI 卡实测可见）。详见 §4.1.2–§4.1.4。上一版 `1.22.1-panel`（2026-11-19 **面板排版修复版**：账号池操作列 88→120px 治「⋯」按钮被裁、新增 `.tbl-wrap thead th { top: 0 }` + 模型表 `scroll-y` 容器化治「表头压首行」、`--topbar-h` 62→67px 对齐实测顶栏；顺带修 CI 常红——1.22.0 引入 blackcat 时漏更新「全禁用零上游调用」用例，test/race 两个 job 一直挂、build/publish 一直 skipped。28 包全绿 + 3 条 HTML 布局回归测试（已反向验证）。详见 §4.1.1）。上一版 `1.22.0-panel`（2026-11-16 **截断续写与门面版**：R2-2 续写救援四件套全部落地——**截断自动续写**（多段拼一条连续 SSE，最多 8 段、累计上限=档位下限×4）、**断流盲重试**、**预告句救援**（narration）、**安全续写**（toolonly，只采纳工具调用）、**流式空截断救援**（starved 流式版，补齐 1.20.0 只做非流式的缺口）；配套新增 `upstream/output_budget.go`（输出预算下限，治「思考吃光共用额度」）、**签到启动补跑 + runstamps 去重**、**`cmd/doctor` 自检命令**、**`README.en.md` 英文版 + `CONTRIBUTING.md` + TOC + 三步快速开始**；修复 README 章节标题错位。门禁 28 包全绿 / 新增 36 例测试。详见 §4.1。上一版 `1.20.0-panel`（2026-11-10 **上游对齐版**：确立 `misakano7545/workbuddy2api-panel` 为事实参照上游并新增 `docs/UPSTREAM-ALIGNMENT.md` 路线文档；完成 5 项——**11140 风控连坐保护**（命中即停手 + 窗内 2 号被限暂停全池）、**jsonscan 零分配扫描**（200KB body 34 倍提速）、**OpenAI Responses API**（`/v1/responses`，Codex CLI 可直连）、**思考吃光预算的空回复救援**（同额度关思考重发）、**手动补跑排程 + 管理操作审计**；2 项延后：`upstreamhealth` 劣化告警、`busy` 预检端点（本仓已有部分覆盖）。全量 27 包绿）。上一版 1.19.3（2026-11-10 **不安全绑定写保护版**：监听非回环 + `api_key` 为空时写方法一律 405（`cmd/server/insecure_write_guard.go`，15 例测试钉子）、go.mod go directive 1.22.5 → 1.27.0、新增 gitleaks CI、根级 AGENTS.md 入库；**设了 `api_key` 或监听回环时零行为变更**，详见 §4.0.0）；上一版 1.19.2（2026-11-04 **账号池界面重构版**：首屏 KPI 6→4 格、到期卡改 44px chip + 抽屉（首行 y 1672→245）、表格 9→8 列与 `table-layout:fixed`、行内按钮 7–8→2、行高锁 56、轮询焦点保持、容器查询替代视口断点、筛选六态 + 四档排序、批量并发 2 且带 `role=progressbar` 进度与「停止」、8 秒撤销、站内确认弹窗 `#confirmVeil`、caption/label/`role=menu`/indeterminate 无障碍补齐；顺带修 `#accTable` 表头吸附失效与浅色 `--warn` 对比度。**纯前端、零后端改动**，详见 §4。**本版同时抹平了版本号分叉**：`v1.19.1` 的 Release 二进制由 tag 前移生成、不含账号池改动，从 `1.19.2` 起版本号重新能唯一标识产物）；上一版 1.19.1（请求改写补丁：tools schema `$ref/$defs` 解引用，修上游 11133；该版 Release 为 tag 前移产物，与生产曾运行的 `1.19.1-panel` 同名不同物）；上一版 1.19.0（2026-10-26 **加固、可观测与测试基线版**，累计 59 个提交：P0 修 SSE 心跳与错误路径并发写 header map 的进程级 fatal + 三个 opt-in 运维开关（入站限流 `rate_limit_rps`、请求体上限 `max_body_mb`、诊断监听 `debug_addr`）+ 出站元数据剥除 `strip_tool_metadata` + 状态快照单调 `revision` + `internal/logx` 分级日志门面（全仓 255 处迁移）+ 面板字号令牌与表头吸附 + 上游错误码映射收敛为单表 + `client.go`/`handler.go` 按职责拆分 + gofmt/LF/CI 门禁 + panel 覆盖率 33.0%→49.4%；**全部新开关默认关闭或零行为变更，升级不改变现有部署语义**）；上一版 1.18.3（2026-10-24 账号池排版清理批：**操作列左对齐修复竖向错位**（右对齐时「签到」起始 x 逐行漂移 ~80px；现签到/余额/任务/标签/变体槽各占稳定竖列、移除 margin-left:auto 钉右）+ 账号池头部工具栏统一紧凑规格（input.xs 新增 + select.xs 补 1px 上下内边距，三控件实测同高 27.7px）+ inline margin 移除统一 gap 12px + 空 #accNote 不占位 + **窄屏（≤860px）卡片头部 flex-wrap 修复工具栏被 overflow:hidden 裁切 319px 的功能缺陷** + 回收站弹窗 footer 按钮同高 + 趋势 footer tabular-nums）；上一版 1.18.2（2026-10-24 审查收尾批：Esc 关弹窗 + 默认值对账快照测试 + 窄屏列降级 + 对比度；**其余审查留档项已评估搁置**（见 §4 决策））；上一版 1.18.1（2026-10-24 审查第二批：安全三件（/status 脱敏/dump 保留/头白名单）+ /status 可观测三组（guards/persist_health/keepalive）+ 噪声治理 + reqlog 早停 + 前端体验批）；上一版 1.18.0（2026-10-24 全面代码审查后第一批：P0 正确性 12 项 + P1 局部性能 3 项；SSE 竞态为首）；上一版 1.17.1（2026-10-24 出厂默认对齐生产验证值：smart 保活 / 余额刷新 10 分钟 / 积分保底 150——**默认值变更，未显式配置的部署升级即生效**；A 机生产无需升级；上一版 1.17.0（2026-10-24 对标 P1 四项：模型降级路由 / 每日限额护栏三件套 / 余额趋势视图 / 会员档位显示；上一版 1.16.1（2026-10-24 对标 hub/misakano 的流式稳定性加固：SSE 空闲心跳双路径 + chunk id 整流 + 签到误判回归钉子；上一版 1.16.0（2026-10-24 发布「会话失效恢复与防复发」：死号一键重登 / 批量判死告警 / RT 轮换审计与外部双花检测 / auths 租约锁 / 任务时点抖动 / smart 智能保活 / 死号探活，八模块全量落地并过沙箱+UI 真实点击走查；**生产两机仍为 1.15.7，升级待办见 §5**。上一版 `1.15.7-panel`（`cmd/server/main.go` 的 `appVersion` 常量，透出到 `/panel/api/overview`）。生产已于 **2026-10-23 16:43** 切到该版本并验收通过（面板 `overview.version` 实测 `1.15.7-panel`，healthz `17 total / 10 healthy / 7 disabled`，`/v1/chat/completions` 真实出 content）。**注意**：16:43 那次重启是直接拉起进程完成的（当时沙箱把 `schtasks.exe` 列入程序黑名单、WMI `Win32_Process.Create` 亦被拦截），进程一度属登录用户而非 SYSTEM；**2026-10-23 17:55 已切回计划任务托管**——停会话实例 → `Start-ScheduledTask -TaskName "wb2api"`（该 cmdlet 不走 `schtasks.exe`，是被黑名单时的可用替代路径），新实例 PID 5496、身份 `NT AUTHORITY\SYSTEM`、监听 `::7863`，`/panel/`、`/panel/api/overview`（17 账号 / 11 启用）、`/panel/api/login/regions` 均 200。本机任务的开机自启延迟以任务定义 `wb2api-task.xml` 为准是 **`PT30S`**（旧文写的 `PT20S` 系机器 A 的 `WorkBuddy2API` 任务口径）。**机器 A（`DESKTOP-DVFFB09`）已于 2026-10-24 00:01 同步切到 `1.15.7-panel` 并验收通过**（healthz 16/17、`overview.version` 实测一致，过程见 §5 首条）——至此两台机器生产均为 1.15.7。
 - **生产状态（2026-11-23）**：**B 机已到 `1.23.0-panel`**（官方 CI 产物：zip sha256 `37BA4691…` / 内嵌 exe `b402d28b…` / FileVersion `1.23.0-panel`，11997696 字节；PID 800，身份 `NT AUTHORITY\SYSTEM`，监听 `:7863`，healthz **13/17**（4 disabled 为既有账号状态），停机 14:54:41→14:54:54 约 **13 秒**，回滚备份 `wb2api.exe.pre-1.23.0.bak` = 1.19.2（10017280 字节 / `07446922…`）。验收：`overview.version` 实测 `1.23.0-panel`、`/panel/` 200 / 121965 字节、`/v1/models` 200、真实 `/v1/chat/completions` 出 `content='OK'`）。
   **本轮三条现场教训**：① **火绒内容级拦截 1.23.0**——未加白时新 exe 写入 `F:\AI\wb2api` 后 6–8 秒内消失（放子目录、换后缀同样被删），任务启动报 `0x80070002`；2026-11-23 由用户在火绒信任区加入**目录** `F:\AI\wb2api` 后，先写探针 exe 观察 12 秒存活再切换，导入后 sha256 不变、运行 2 分钟无删除。**加白按目录加，不要只加单文件**（单文件加白绑哈希，换版本即失效）。② **计划任务 `wb2api` 已从系统消失**（`C:\Windows\System32\Tasks\wb2api` 不存在、`Start-ScheduledTask` 报找不到文件），已用 `wb2api-task.xml` 经 `Register-ScheduledTask -Xml` 重建（SYSTEM / Highest / 开机延迟 PT30S / 崩溃重启 PT1M×3），重建后拉起正常。③ **`unzip -d <部署目录>` 覆盖正在运行的 exe 会删掉原文件且写入失败**——原 1.19.2 本地产物一度丢失（后用 v1.19.2 Release 同源恢复，sha256 `07446922…` 一致）。换 exe 前必须先停进程，或先落到新文件名再改名。
   源码工作区 `F:\AI\wb2api-src` 同批同步至 `origin/main` = `31593bc`（本地原 ahead 8 提交经 `git cherry` 确认内容均已在云端；未提交的 `--topbar-real-h` 前端修复备份在 `F:\AI\wb2api-src-backup-20261123\`，云端选用 `854d1c7` 的 `.tbl-wrap thead th{top:0}` + `--topbar-h:67px` 方案）。
@@ -75,7 +75,70 @@ data/backups/          备份输出（同上）
 - **数据流**：OAuth 登录或 cockpit 导入 → `auth.Auth` 落盘 `AuthDir` → `Pool.Add` 热加载 → 调度器 / 网关经 `Pool.AuthByUID` 取凭据；移除 → `Pool.Remove` + 凭证移入 `data/trash/`。
 - **单一事实来源**：版本号 = `cmd/server/main.go appVersion`；面板字段契约 = `cockpitAccount`（导入口径）与 `cockpitExportAccount`（导出口径），两侧字段均对齐 cockpit-tools 的 `WorkbuddyAccount` serde 序列化（1.14.0 起含 `tags`）。
 
-## 4. 最近一轮变更与交付成果（面板交互动效七项，2026-12-05，未部署）
+## 4. 最近一轮变更与交付成果（不可续期识别 + 手动保活覆盖禁用号，2026-12-05，未部署）
+
+### 本轮总结
+
+**触发场景**：2026-12-05 生产 13 个 cn 域账号中 3 个（`4aef3e57` / `82b9313b` / `b8554c59`）
+被判死，`state.json` 里 `reason = 12153 session dead`。现场取证：
+
+- `data/refresh-audit/refresh-audit-20261205.jsonl`：上游原文是
+  `12153: refresh token failed: idsvc token: invalid_grant: refresh token revoked`——
+  **`revoked`（服务端吊销），不是 `expired`（到期）**。
+- 三个号的 RT sha256 指纹（`f5422b2c` / `0301486c` / `9606db99`）从 11-27 到 12-05
+  **完全未变**，`rotaudit` 无任何「外部 RT 轮换」告警 → **排除双花**（此前怀疑过
+  `F:\AI` 下 4 份同 uid 凭证副本，已被数据否证）。
+- 13 个号 RT 的 `iat` 全是 11-27 22:17、`exp` 全是 12-27，AT 剩 20.2 天；
+  全部签发方为 `www.codebuddy.cn`（AT 长度 1468–1484）。
+
+**结论**：这是上游事件型批量清 session，不是本地配置失误，也不是保活没生效。
+参照上游 `misakano7545/workbuddy2api-panel` **issue #296**（2026-11-27，同款 cn 域清退）
+的三方交叉验证：保活救不了也害不了（25 个号每天保活照样全灭）；错开登录时间无效
+（1 天前才登录的号也死）；IP 集中是加重项不是判据（14 号挤 1 IP 却没全灭）。
+
+**本轮落地两项**（对齐上游在 issue #296 后补齐的能力）：
+
+1. **`renew_dead` 状态建模**：上游吊销 RT 但 AT 未过期时，号还能接流量到 AT 自然到期，
+   之后必然断服。此前本仓只有 `session_dead_fails` 连续计数，面板分不出「还剩 15 天
+   但救不回来」与「还剩 15 天且能自动续」。现新增 `renew_dead` + `access_expires`，
+   三处判死点接入（`balance_401.go` / `scheduler.keepaliveOne` / `handler_chat.go`），
+   `ClearSessionDead` 同步清标记，持久化到 `state.json` 并在恢复时按 AT 是否过期惰性清洗；
+   面板行内显示「不可续期 · 剩余 N 天」（warn 色，与已死待重登的 bad 色区分）。
+2. **手动「全部保活」覆盖禁用号**：`RunKeepaliveNow` 此前复用 `include_disabled_in_tasks`
+   （默认 false），点「全部保活」跳过了禁用号——运维失去「对已判死号当场问一次上游」的
+   唯一通道。上游在 `232433d3d` 修了同款缺陷（注释与实现矛盾）。现手动入口无条件遍历
+   全部账号，排程路径仍尊重该开关以控制请求量。
+
+### 关键文件
+
+| 文件 | 改动 |
+|---|---|
+| `internal/pool/entry.go` | `entry.renewDead/accessExpires`、`Status.RenewDead/AccessExpires`、`stateAccount` 同名持久化字段 |
+| `internal/pool/state.go` | `MarkRenewDead()` 新增；`ClearSessionDead()` 同时清标记；`statusOf()` 透出 |
+| `internal/pool/persist.go` | 落盘 + 恢复（AT 已过期则丢弃标记） |
+| `internal/auth/auth.go` | 新增 `AccessTokenExpiresAt()` 加锁访问器 |
+| `internal/scheduler/scheduler.go` | `RunKeepaliveNow` 去 `includeDisabled` 过滤；`keepaliveOne` 接入 `MarkRenewDead` |
+| `internal/scheduler/balance_401.go` | 判死前打标记 |
+| `internal/server/handler_chat.go` | 请求内 refresh 判死前打标记 |
+| `internal/panel/app.js` / `index.html` | `renewDeadTip()` + 行内第二行小字 + `.renew-dead` 样式 |
+| `internal/pool/renewdead_test.go` | 6 例新测试 |
+
+### 验证
+
+- `go build ./...` 通过；`go test ./...` **全量 30 包绿**。
+- 新增 6 例测试全绿：置位/倒计时、AT 已过期不置位、`ClearSessionDead` 清标记、
+  持久化往返、AT 过期则恢复时丢弃、禁用号可被保活入口取到凭证。
+
+### 待办
+
+- 生产部署：已构建 `build/wb2api-1.27.0-dev.exe`，需按 §5 停任务 → 换 exe → 起任务流程
+  部署（**停服务需用户确认**）。
+- 未做（明确不做的）：自动重登。业界唯一实现过该功能的 `rokyplay/codex2api`
+  已把 `auto-relogin.mjs` 删除并把 `isAutoReloginEnabled()` 硬编码为 `false`；
+  WorkBuddy 走设备授权流（无密码可托管）+ 上游有 `X-Device-Token` 设备风控，
+  自动化登录不成立。
+
+## 4.0 上一轮（面板交互动效七项，2026-12-05，未部署）
 
 ### 本轮总结
 

@@ -96,6 +96,18 @@ func (a *Auth) RefreshTokenValue() string {
 	return a.RefreshToken
 }
 
+// AccessTokenExpiresAt 加锁读取 access token 到期时刻（Unix 秒；0 = 未知）。
+// 供 pool.MarkRenewDead 的倒计时快照使用——ExpiresAt 在 a.mu 内被 refresh 改写，
+// 与 NeedsRefresh 同锁口径，不可直读字段。
+func (a *Auth) AccessTokenExpiresAt() int64 {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ExpiresAt
+}
+
 // DeviceTokenValue 加锁读取 DeviceToken（出站 X-Device-Token 头取值点；与
 // AccessTokenValue 同口径——SaveAtomic/Parse 与面板导出均可能并发触碰）。
 func (a *Auth) DeviceTokenValue() string {

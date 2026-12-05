@@ -4,6 +4,46 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（`<主>.<次>.<修订>-panel` 后缀表示 fork 面板增强分支）。
 
+## [1.27.0-panel] - 2026-12-05
+### 新增
+
+- **「不可续期」（`renew_dead`）状态建模与 access token 倒计时**。
+  背景：2026-12-05 本机 13 个 cn 域账号中 3 个被上游批量吊销 refresh token
+  （`12153 invalid_grant: refresh token revoked`），但 JWT 里的 AT 仍标 25 天后过期。
+  此前本仓只有 `session_dead_fails` 连续计数（满 3 次禁用），面板无法区分
+  「还剩 15 天但已经救不回来」与「还剩 15 天且能自动续」——这两种情况的运维决策
+  完全相反。参照上游 `misakano7545/workbuddy2api-panel` issue #296 的结论
+  （cn 域事件型批量清 session，AT 靠无状态验签多活一段时间，且可能被边缘提前 401）。
+
+  - `pool.Status` 新增 `renew_dead` 与 `access_expires`；`internal/pool/state.go`
+    新增 `MarkRenewDead(uid, expiresAt)`，**仅在 AT 确实未过期时置位**——已过期
+    属禁用路径语义，不在这里造一个假倒计时。
+  - 三个判死点接入（与上游同口径）：余额刷新 `balance_401.go`、周期保活
+    `scheduler.keepaliveOne`、请求内刷新 `handler_chat.go`。
+  - `ClearSessionDead` 同时清 `renew_dead`：refresh 通了即证明上游重新认这条
+    RT，结论作废（重登后的号不会挂着假警报）。
+  - 持久化到 `state.json`（`renew_dead` / `access_expires`），恢复时按
+    `access_expires` 惰性清洗——停机期间 AT 已到期的标记不复活。
+  - 面板账号行状态列下方新增第二行小字「不可续期 · 剩余 N 天」（warn 色，
+    与已死待重登的 bad 色区分），tooltip 说明倒计时是**上界**而非承诺。
+
+### 修复
+
+- **手动「全部保活」此前跳过禁用号，与注释「运维兜底全量强制」矛盾**。
+  `Scheduler.RunKeepaliveNow` 复用 `include_disabled_in_tasks`（默认 false），
+  导致点「全部保活」也救不回已判死号——运维失去「当场问一次上游到底认不认」
+  的唯一通道（上游 issue #296 同款缺陷，已在其 `232433d3d` 修复）。
+  现手动入口无条件遍历全部账号（含禁用），排程路径仍尊重
+  `include_disabled_in_tasks` 以控制请求量成本。
+- `internal/auth` 新增 `AccessTokenExpiresAt()` 加锁访问器（`ExpiresAt` 在
+  `a.mu` 内被 refresh 改写，不可直读字段）。
+
+### 变更
+
+- 出厂默认 `schedule.smart_keepalive_days` 仍为 14（未改默认值，避免影响存量
+  部署）；本机生产配置调至 25。理由：AT 寿命约 28 天，阈值 14 意味着 RT 在
+  前半程完全不被刷新（上游 issue #296 验证的「新号前 21 天裸奔」结构性盲区）。
+
 ## [1.26.0-panel] - 2026-12-05
 ### 新增
 

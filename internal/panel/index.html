@@ -512,6 +512,12 @@ label.fld > .hint { display: block; font-size: var(--fs-sm); color: var(--ink-3)
 #accTable .st-badge.warn { color: var(--warn); background: var(--warn-soft); }
 #accTable .st-badge.bad { color: var(--bad); background: var(--bad-soft); }
 #accTable .st-badge.mute { color: var(--ink-2); background: var(--surface-2); }
+/* 不可续期倒计时（renew_dead）：状态徽章下方的第二行小字。用 warn 色而非 bad——
+   号现在还能用，只是救不回来，与「已死待重登」区分开（上游 issue #296 口径）。 */
+#accTable .renew-dead {
+  margin-top: 2px; font-size: var(--fs-xs); line-height: 14px; color: var(--warn);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 /* 行内第二行的元数据（uid / 标签 / 本地化原因）：单行省略，不换行。 */
 #accTable .meta-line { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-3); font-size: var(--fs-sm); line-height: 16px; }
 #accTable .meta-line .uid { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }

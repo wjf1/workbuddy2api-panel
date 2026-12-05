@@ -454,6 +454,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				lastErr = err
 				var ue *upstream.Error
 				if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+					// 先标「不可续期」再禁用：AT 若仍有效，该号还能接流量到自然过期，
+					// 面板据此给出倒计时（参照上游 issue #296 的三处判定点口径）。
+					h.cfg.Pool.MarkRenewDead(acct.UID, acct.AccessTokenExpiresAt())
 					h.cfg.Pool.Disable(acct.UID, "refresh session dead")
 				} else {
 					h.cfg.Pool.NoteError(acct.UID)

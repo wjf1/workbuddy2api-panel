@@ -125,8 +125,14 @@ type Status struct {
 	// SessionDeadFails 连续 12153（ErrSessionDead）计数，即「离禁用还差几次」的进度。
 	// 此前只落 state.json 不透出：上游批量注销会话后号已不可用，面板仍显示「可用」，
 	// 要等每日保活连败满阈（≈3 天）才转 disabled。
-	SessionDeadFails int       `json:"session_dead_fails"`
-	DegradeUntil     time.Time `json:"degrade_until,omitempty"` // 连败降权截止（非零且未过 = 降权中）
+	SessionDeadFails int `json:"session_dead_fails"`
+	// RenewDead 上游已判死 refresh token 但 access token 仍未过期（"不可续期"）。
+	// 与 SessionDeadFails 的差别是「还有救没救」：那个还能重登/重试恢复，这个只剩
+	// access token 的自然寿命。面板据此显示「不可续期 · 剩余 N 天」并优先排期重登。
+	RenewDead bool `json:"renew_dead,omitempty"`
+	// AccessExpires access token 到期时刻（仅 RenewDead 时有意义；倒计时上界）。
+	AccessExpires time.Time `json:"access_expires,omitempty"`
+	DegradeUntil  time.Time `json:"degrade_until,omitempty"` // 连败降权截止（非零且未过 = 降权中）
 	// 运行态（不持久化）：在途请求数 + 熔断器状态。
 	InFlight     int       `json:"in_flight"`
 	BreakerFails int       `json:"breaker_fails"`
@@ -271,6 +277,18 @@ type entry struct {
 	// 出池）。与冷却/熔断**取更长者不叠加**（healthy 判定是并列或门，任一截止
 	// 未到期即不可选，生效的一定是最远者），到期自动回池，无需显式复位。
 	degradeUntil time.Time
+	// renewDead 上游明确判死 refresh token、但 access token 在 JWT 层面仍未过期
+	// （"不可续期"）——区别于 sessionDeadFails 的「还能靠重登/重试恢复」，本标记
+	// 从置位起就只剩 access token 的自然寿命，到期即断服，必须人工重登。
+	// 语义来源：上游 misakano7545/workbuddy2api-panel issue #296（cn 域批量清 session，
+	// RT 提前吊销而 AT 靠无状态验签多活一段时间）。注意 AT 也可能被边缘提前 401，
+	// 所以 accessExpires 只能当**上界**（最晚何时断），不是「能用到何时」的承诺。
+	// 清零点：refresh 成功（重登/上游恢复）——ReviveDisabled 与 keepalive 成功路径。
+	// 持久化（stateAccount.RenewDead）：重启后不因失忆而反复 hammer 已死的 refresh 端点。
+	renewDead bool
+	// accessExpires access token 到期时刻（快照自 auth.ExpiresAt，置位/刷新时更新）。
+	// 仅供面板展示倒计时，不参与选号判定。
+	accessExpires time.Time
 	// modelCost 实测扣费账本：model → 观测。由每次成功请求的 usage.credit
 	// 折算而来（上游没有"按模型的用量"接口，只能实测）。选号时据此把「该模型上
 	// 免费/便宜的号」排在前面（pick 的 costTier 硬分层）。
@@ -466,6 +484,12 @@ type stateAccount struct {
 	// SessionDeadFails 连续 12153 计数（判定 session 死亡的进度）。持久化以保留
 	// 「重启后连续计数继续累计」。
 	SessionDeadFails int `json:"session_dead_fails"`
+	// RenewDead / AccessExpires 不可续期标记（见 entry.renewDead）。持久化理由：
+	// 重启后若失忆，保活/余额刷新会重新 hammer 已死的 refresh 端点，既浪费上游调用
+	// 又掩盖「需人工重登」这个事实。恢复时按 AccessExpires 惰性清洗——AT 已过期的
+	// 标记不再恢复（那时号已彻底不可用，应由禁用路径接管）。
+	RenewDead     bool      `json:"renew_dead,omitempty"`
+	AccessExpires time.Time `json:"access_expires,omitempty"`
 	// 每日限额计数（v1.17.0 ⑤）：随 state.json 持久化，重启不重置限额（CST 日键
 	// 翻转清零——恢复后日期不同即自然归零）。
 	DailyDay         string           `json:"daily_day,omitempty"`

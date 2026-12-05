@@ -49,12 +49,42 @@ func (p *Pool) NoteSessionDead(uid string) bool {
 
 // ClearSessionDead 清连续 12153 计数——账号被证明未死的任何时刻调用：
 // refresh 成功（RunKeepaliveNow）、chat 成功（NoteSuccess）、手工复活（ReviveDisabled）。
+// 同时清 renew_dead 标记：refresh 通了即证明上游重新认这条 refresh token，
+// 「不可续期」结论作废（否则重登后的号会挂着假的倒计时）。
 func (p *Pool) ClearSessionDead(uid string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e, ok := p.byUID[uid]; ok {
 		e.sessionDeadFails = 0
+		if e.renewDead {
+			e.renewDead = false
+			e.accessExpires = time.Time{}
+			p.dirty.Store(true)
+		}
 	}
+}
+
+// MarkRenewDead 标记「不可续期」：上游已判死 refresh token，但 access token 在 JWT
+// 层面仍在有效期内。调用点（三处，均为「401 且 refresh 求证判死」）：余额刷新
+// balance_401.go、周期保活 scheduler.keepaliveOne、请求内刷新 handler。
+// 与 NoteSessionDead 的区别：后者是连续计数→禁用（号已完全不可用），本方法标记的号
+// **仍能靠 AT 接流量**，只是无法续期；因此不触发禁用，只供面板倒计时与重登排期。
+// expires 取当前 auth 的 ExpiresAt（0 = 未知，不写倒计时）。
+func (p *Pool) MarkRenewDead(uid string, expiresAt int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok {
+		return
+	}
+	// 只在 AT 确实还没过期时置位——已过期就没有「还能最后用一段时间」可言，
+	// 那种情况该走 NoteSessionDead 的禁用路径（由调用方判断）。
+	if expiresAt <= 0 || time.Now().Unix() >= expiresAt {
+		return
+	}
+	e.renewDead = true
+	e.accessExpires = time.Unix(expiresAt, 0)
+	p.dirty.Store(true)
 }
 
 // ReviveDisabled 人工/端点复活入口：清除 disabled + reason + 连续 12153 计数，
@@ -703,6 +733,13 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		// 禁用账号透出禁用原因（运维看不到为什么死）+ 死因分类（面板「待重登」分组）。
 		st.DisabledReason = e.reason
 		st.DeadKind = deadKindOf(e.reason)
+	}
+	// 不可续期标记（非禁用号也可能带：RT 已死但 AT 仍可接流量）。
+	// 与禁用并列透出——「还剩 15 天但已经救不回来」和「还剩 15 天且能自动续」
+	// 是两种完全不同的运维决策，面板必须分得开。
+	if e.renewDead {
+		st.RenewDead = true
+		st.AccessExpires = e.accessExpires
 	}
 	// 每日限额计数透出（面板达限徽章）。
 	if e.dailyDay == cst.Day(now) {
