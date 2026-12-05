@@ -4,7 +4,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（`<主>.<次>.<修订>-panel` 后缀表示 fork 面板增强分支）。
 
-## [Unreleased]
+## [1.26.0-panel] - 2026-12-05
 ### 新增
 
 - **面板交互动效七项（视图切换 / 弹窗入场 / Toast 入退场 / 账号行入场 stagger / KPI 变化脉冲 / 导航指示条 / 按钮按压），纯 CSS 实现**。
@@ -114,7 +114,8 @@
 - **doctor 版本号分叉**：`cmd/doctor` 的 `appVersion` 停在 `1.22.0-panel`，而服务端早已
   `1.25.0-panel`——`doctor -json` 报的 `version` 字段是假的，排查「跑的哪一版」时比不报
   更误导（2026-12-04 本地版本核对时发现）。改为与 `cmd/server/main.go` 同值
-  `1.25.0-panel`，并新增 `TestAppVersionMatchesServer` 钉住不变量：真源仍是
+  `1.25.0-panel`（1.26.0 起两侧同步升为 `1.26.0-panel`），并新增
+  `TestAppVersionMatchesServer` 钉住不变量：真源仍是
   `cmd/server/main.go` 的常量（CI 也从那里 grep 版本号），发版只改一处，漏改 doctor
   就在 CI 里红。红-绿反证已验（改成错版本号 → 用例 FAIL；改回 → PASS）。
 
