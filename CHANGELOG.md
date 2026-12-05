@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+- **一键接入 Agent（对标 magpie 的 Agents 页）**：面板「模型能力」页新增入口，把网关模型目录
+  一键接到本机 AI Agent 的配置文件里，不用逐个手输。首批支持 5 个 agent，各自只改必要的键，
+  注释 / 键序 / 缩进原样保留，写前自动留带时间戳的备份、可一键还原：
+  Claude Code（`~/.claude/settings.json` 的 `env` 块）、Codex（`~/.codex/config.toml` 的
+  `model` / `model_provider` / `[model_providers.wb2api]`）、ZCode
+  （`~/.zcode/v2/provider_config.json` 的 `providerRules` upsert + `providerOrder` 置顶）、
+  OpenCode（`~/.config/opencode/opencode.json(c)` 的 `provider.wb2api` + `model`）、
+  WorkBuddy（`~/.workbuddy/models.json` 顶层数组按 `id` upsert）。
+  两档能力：配置片段（任何访问方式可用，复制即可）与直接写入（仅本机回环请求可用）。
+  新增 `internal/agentwire` 包（JSON/JSONC 与 TOML 的保格式改写器 + 5 个 adapter + 编排层）
+  与 6 个面板接口（`GET /panel/api/agents`、`POST …/snippet`、`…/preview`、`…/apply`、
+  `GET …/backups`、`POST …/restore`）。24 例新增测试（保格式改写 / adapter 幂等与保留原键 /
+  回环门禁与远程降级 / 前端结构与 id 唯一性），并经真实浏览器点击走查（25 项）。
+
+### 安全
+
+- **写入 agent 配置仅对本机回环请求开放**：`preview` / `apply` / `backups` / `restore`
+  一律先判 `RemoteAddr` 是否回环，非回环返回 403（`reason: non_loopback`），前端自动降级为
+  片段复制并说明原因。判定只看 TCP 远端地址、**不看 `X-Forwarded-For`**（可伪造，拿它当授权
+  依据等于无门禁）。原因：这些接口能读写本机 agent 的配置文件（含 api_key 明文），而网关常被
+  绑在 `0.0.0.0` / docker 端口映射上暴露给局域网——即使有 Bearer 鉴权，key 也可能经日志、
+  截图、浏览器 localStorage 泄露。语义与既有 `insecure_write_guard`「回环自用零配置」一致。
+  还原接口另校验备份路径必须属于该 agent 自己的候选文件（拒绝任意外部路径）。
+
 ### 修复
 
 - **doctor 版本号分叉**：`cmd/doctor` 的 `appVersion` 停在 `1.22.0-panel`，而服务端早已

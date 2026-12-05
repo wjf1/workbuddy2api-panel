@@ -4660,3 +4660,249 @@ if ($('btnTrend')) {
 }
 
 if ($('btnPk')) $('btnPk').onclick = loadPackages;
+
+/* ── 一键接入 Agent ──────────────────────────────────────────────────
+   把网关模型目录接到本机 AI Agent 的配置文件里（对标 yetone/magpie 的 Agents 页）。
+   两档能力由后端按请求来源裁决：
+     · 片段（snippet）—— 任何访问方式可用，纯文本复制；
+     · 写入（apply）  —— 仅本机回环可用，远程访问时后端 403，这里自动降级为片段。
+   前端不自己判断"是否本机"，一律以 /panel/api/agents 的 can_write 为准——
+   判断逻辑只该有一份，在后端。 */
+let awAgents = [], awCanWrite = false, awLastSnippet = '', awLastBackup = '';
+
+function awSetErr(msg) {
+  const el = $('awErr');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.hidden = !msg;
+}
+
+/* awBody 组装请求体：默认模型 + 全部模型目录（写入时把清单一并写进 agent）。 */
+function awBody() {
+  return {
+    agent: $('awAgent').value,
+    model: $('awModel').value,
+    effort: $('awEffort').value,
+    models: mdAll.map(m => ({
+      id: m.id,
+      name: m.name,
+      vendor: m.vendor,
+      supports_tool_call: m.supports_tool_call,
+      supports_images: m.supports_images,
+      supports_reasoning: m.supports_reasoning,
+      supported_efforts: m.supported_efforts,
+      context_length: m.context_length,
+      max_output_tokens: m.max_output_tokens,
+    })),
+  };
+}
+
+/* awRenderAgents 填充 agent 下拉与状态说明。
+   选项只在首次填充（选项列表是固定的 5 个，重建会把用户刚选中的值冲掉——
+   走查时「选 Codex 后片段没更新」就是这个原因）。之后每次调用只刷新说明与按钮状态。 */
+function awRenderAgents() {
+  const sel = $('awAgent');
+  if (!sel.options.length) {
+    for (const a of awAgents) {
+      sel.appendChild(mk('option', { value: a.id }, a.name + (a.installed ? '' : '（未检测到）')));
+    }
+  }
+  const cur = awAgents.find(a => a.id === sel.value) || awAgents[0];
+  if (!cur) return;
+  const note = $('awNote');
+  note.textContent = awCanWrite
+    ? '当前为本机访问：可直接写入 ' + cur.name + ' 的配置（' + cur.files.join(' 或 ') + '）。'
+    : '当前为远程访问：出于安全考虑不开放写入，请复制下方片段手动粘贴到 ' + cur.name + ' 的配置里。';
+  // 写入类按钮在远程访问时隐藏（模型目录为空的禁用由 awRenderModels 负责）。
+  $('btnAwApply').hidden = !awCanWrite;
+  $('btnAwPreview').hidden = !awCanWrite;
+}
+
+/* awRenderModels 填充模型下拉与已选清单。 */
+function awRenderModels() {
+  const sel = $('awModel');
+  const prev = sel.value;
+  sel.textContent = '';
+  for (const m of mdAll) {
+    sel.appendChild(mk('option', { value: m.id }, m.id + (m.name && m.name !== m.id ? ' · ' + m.name : '')));
+  }
+  if (prev && mdAll.some(m => m.id === prev)) sel.value = prev;
+  const list = $('awModelList');
+  list.textContent = '';
+  // 模型目录为空时（没账号 / 上游没返回），写入与预览都没有意义：
+  // 直接禁用按钮并说明原因，而不是让用户点了才看到后端 400。
+  const empty = !mdAll.length;
+  for (const id of ['btnAwPreview', 'btnAwApply']) {
+    $(id).disabled = empty || !awCanWrite;
+    $(id).title = empty ? '模型目录为空：请先在「模型能力」页重新获取' : '';
+  }
+  if (empty) {
+    $('awSnippet').textContent = '';
+    awLastSnippet = '';
+    list.appendChild(mk('div', 'exp-loading', '模型目录为空：请先在「模型能力」页点「重新获取」（需要至少一个可用账号）'));
+    awSetErr('模型目录为空，无法生成接入配置');
+    return;
+  }
+  awSetErr('');
+  list.appendChild(mk('div', 'exp-loading', '共 ' + mdAll.length + ' 个模型会一并写入（默认模型：' + sel.value + '）'));
+}
+
+async function awLoadSnippet() {
+  awSetErr('');
+  try {
+    const d = await api('agents/snippet', { method: 'POST', body: JSON.stringify(awBody()) });
+    awLastSnippet = d.snippet || '';
+    $('awSnippet').textContent = awLastSnippet;
+  } catch (e) {
+    $('awSnippet').textContent = '';
+    awSetErr(e.message);
+  }
+}
+
+/* awDiffLines 生成极简逐行 diff（只标增删，不做行内对比），
+   让用户看清"到底改了哪几行"，而不是对着两份全文自己找。 */
+function awDiffLines(before, after) {
+  const a = String(before || '').split('\n'), b = String(after || '').split('\n');
+  const setA = new Set(a), setB = new Set(b);
+  const out = [];
+  for (const l of a) if (!setB.has(l)) out.push(mk('div', 'aw-del', '- ' + l));
+  for (const l of b) if (!setA.has(l)) out.push(mk('div', 'aw-add', '+ ' + l));
+  return out;
+}
+
+function awRenderPlan(plan, done) {
+  const wrap = $('awFiles');
+  wrap.textContent = '';
+  $('awPreviewNote').textContent = done ? '已写入以下文件（写前已自动留备份）：' : '以下改动尚未写入：';
+  for (const f of plan.files || []) {
+    const row = mk('div', 'aw-file');
+    row.appendChild(mk('b', '', (f.changed ? '修改 ' : '未改动 ') + (f.exists ? '' : '（新建）')));
+    row.appendChild(mk('div', 'aw-path', f.path));
+    if (f.changed) {
+      const diff = mk('div', 'aw-diff');
+      for (const l of awDiffLines(f.before, f.after)) diff.appendChild(l);
+      row.appendChild(diff);
+    }
+    wrap.appendChild(row);
+  }
+}
+
+async function awLoadBackups() {
+  const wrap = $('awBackups');
+  wrap.textContent = '';
+  const note = $('awBackupsNote');
+  if (!awCanWrite) { note.textContent = ''; return; }
+  try {
+    const d = await api('agents/backups?agent=' + encodeURIComponent($('awAgent').value));
+    const list = d.backups || [];
+    note.textContent = list.length ? '可还原的备份（点击还原）：' : '暂无备份';
+    $('btnAwRestore').hidden = !list.length;
+    awLastBackup = list.length ? list[0].path : '';
+    for (const b of list) {
+      const row = mk('div', 'exp-row');
+      row.appendChild(mk('span', 'exp-name', b.path.split(/[\/]/).pop()));
+      row.appendChild(mk('span', 'exp-meta', fmtLocalDateTime ? fmtLocalDateTime(b.at) : b.at));
+      row.onclick = async () => {
+        const ok = await askConfirm('确认用该备份覆盖当前配置？当前内容会先另存一份备份。',
+          { title: '还原配置', okText: '还原' });
+        if (!ok) return;
+        try {
+          await api('agents/restore', { method: 'POST', body: JSON.stringify({ agent: $('awAgent').value, backup: b.path }) });
+          toast('已还原');
+          await awLoadBackups();
+          $('awFiles').textContent = '';
+          $('awPreviewNote').textContent = '';
+        } catch (e) { awSetErr(e.message); }
+      };
+      wrap.appendChild(row);
+    }
+  } catch (e) {
+    note.textContent = '';
+  }
+}
+
+async function openAgentWire() {
+  awSetErr('');
+  $('awFiles').textContent = '';
+  $('awPreviewNote').textContent = '';
+  try {
+    const d = await api('agents');
+    awAgents = d.agents || [];
+    awCanWrite = !!d.can_write;
+  } catch (e) {
+    awSetErr(e.message);
+    return;
+  }
+  awRenderAgents();
+  awRenderModels();
+  showVeil('awVeil');
+  await awLoadSnippet();
+  await awLoadBackups();
+}
+
+if ($('btnAwOpen')) $('btnAwOpen').onclick = openAgentWire;
+if ($('btnAwClose')) $('btnAwClose').onclick = () => hideVeil('awVeil');
+registerVeilCloser('awVeil', () => hideVeil('awVeil'));
+if ($('awAgent')) {
+  $('awAgent').onchange = async () => {
+    awRenderAgents();
+    $('awFiles').textContent = '';
+    $('awPreviewNote').textContent = '';
+    await awLoadSnippet();
+    await awLoadBackups();
+  };
+}
+if ($('awModel')) $('awModel').onchange = async () => { awRenderModels(); await awLoadSnippet(); };
+if ($('awEffort')) $('awEffort').onchange = awLoadSnippet;
+
+if ($('btnAwCopy')) {
+  $('btnAwCopy').onclick = async () => {
+    if (!awLastSnippet) { awSetErr('没有可复制的片段'); return; }
+    try {
+      await copyText(awLastSnippet);
+      toast('已复制到剪贴板');
+    } catch (e) { awSetErr('复制失败：' + e.message); }
+  };
+}
+
+if ($('btnAwPreview')) {
+  $('btnAwPreview').onclick = async () => {
+    awSetErr('');
+    try {
+      const d = await api('agents/preview', { method: 'POST', body: JSON.stringify(awBody()) });
+      awRenderPlan(d.plan, false);
+    } catch (e) { awSetErr(e.message); }
+  };
+}
+
+if ($('btnAwApply')) {
+  $('btnAwApply').onclick = async () => {
+    awSetErr('');
+    const name = (awAgents.find(a => a.id === $('awAgent').value) || {}).name || $('awAgent').value;
+    const ok = await askConfirm('确认写入 ' + name + ' 的配置文件？写前会自动留备份，可用「还原上一版」回退。',
+      { title: '写入配置', okText: '写入' });
+    if (!ok) return;
+    try {
+      const d = await api('agents/apply', { method: 'POST', body: JSON.stringify(awBody()) });
+      awRenderPlan(d.plan, true);
+      toast('已写入 ' + name + ' 配置');
+      await awLoadBackups();
+    } catch (e) { awSetErr(e.message); }
+  };
+}
+
+if ($('btnAwRestore')) {
+  $('btnAwRestore').onclick = async () => {
+    if (!awLastBackup) { awSetErr('没有可还原的备份'); return; }
+    const ok = await askConfirm('确认还原到最近一次备份？当前内容会先另存一份备份。',
+      { title: '还原配置', okText: '还原' });
+    if (!ok) return;
+    try {
+      await api('agents/restore', { method: 'POST', body: JSON.stringify({ agent: $('awAgent').value, backup: awLastBackup }) });
+      toast('已还原');
+      $('awFiles').textContent = '';
+      $('awPreviewNote').textContent = '';
+      await awLoadBackups();
+    } catch (e) { awSetErr(e.message); }
+  };
+}

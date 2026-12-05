@@ -935,6 +935,33 @@ data/backups/          备份输出（同上）
 
 ## 5. 接力开发指引与待办（Next Steps / Backlog）
 
+### 🔜 一键接入 Agent 的后续项（2026-12-05 新增）
+
+本轮已交付两期（片段 + 回环写入）与 5 个 agent。后续可做，按价值排序：
+
+1. **Profiles（对标 magpie Profiles）**：把「agent → 模型」组合存成命名配置（"预算" / "专注"），
+   一键整体切换。现状是每次手选 agent + 模型；多个 agent 要切到同一套模型时仍需点多次。
+   实现位置建议 `internal/agentwire/profiles.go` + 面板新增 `GET/POST /panel/api/agents/profiles`，
+   存到 `state_file` 同目录（与 trash/backups 同侧的持久化卷）。
+2. **更多 agent**：magpie `docs/reference.md` 的 Agents 表有 100+ 条，逐条只需在
+   `agents.go` 加一个 `Agent`（`Files` / `Detect` / `Render` / `Snippet`）——JSON 类可直接复用
+   `SetValue` / `UpsertArrayObject`；TOML 类复用 `TOMLSet`。优先候选：
+   Gemini CLI（`~/.gemini/settings.json`）、Qwen Code（`~/.qwen/settings.json`）、
+   Cline / Droid（`customModels` 形态）。
+3. **WSL 内的 agent**：magpie 在 Windows 上会连 WSL 发行版里的 agent 一起接。本轮未做——
+   需要跨文件系统路径 + WSL 内 `HOME` 定位，收益取决于是否真在 WSL 里跑 agent。
+4. **「每个 agent 自己的模型短名单」**：magpie 支持每个 agent 维护一个短列表。当前是
+   「一个默认模型 + 全部模型写进列表」，若模型目录继续变大，可能需要按 agent 收窄。
+
+**已知边界（不是 bug，是设计取舍）**：
+- 远程访问面板时**不能写入**（403），只能复制片段。这是刻意的安全边界，不要为了「远程也能用」
+  而放宽——见 CHANGELOG 的「安全」条目。
+- 写入只覆盖 5 个 agent 的**固定几个键**；用户在同一个文件里的其它配置一律不动。
+- `WorkBuddy` 的 `models.json` 是顶层数组且 `url` 需完整端点，与其它 4 个不同（已在
+  `workBuddyEntry` 里处理，改动时注意别套用 `/v1` 根的模板）。
+- 走查用的隔离环境在 `F:\AI\_smoke-aw\`（独立 `HOME` + 7971 端口 + `walk/walk.js`），
+  与生产 7863 完全隔离；跑走查前先还原 `home/` 下的夹具。
+
 ### 🔜 对照 magpie 的后续项（2026-12-02 更新）
 
 **已完成（本轮）**：

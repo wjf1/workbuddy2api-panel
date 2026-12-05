@@ -216,6 +216,7 @@ WorkBuddy2API 是一个自托管的 **OpenAI 兼容反向代理网关**，将腾
 
 | 能力 | 说明 |
 |---|---|
+| **一键接入 Agent（Unreleased）** | 面板「模型能力」页新增入口：把网关的**全部模型一键写进本机 AI Agent 的配置文件**，不用逐个手输。首批支持 **Claude Code**（`~/.claude/settings.json` 的 `env` 块）、**Codex**（`~/.codex/config.toml`）、**ZCode**（`~/.zcode/v2/provider_config.json`）、**OpenCode**（`~/.config/opencode/opencode.json(c)`）、**WorkBuddy**（`~/.workbuddy/models.json`）。只改必要的键——注释 / 键序 / 缩进原样保留，写前自动留带时间戳备份、可一键还原，改动前可预览逐行 diff。两档能力：**配置片段**（任何访问方式可用，复制即可）与**直接写入**（仅本机回环请求可用；远程访问面板时自动降级为片段并说明原因——写入能力可读写本机配置含 api_key，故不对远程开放） |
 | **一键自动更新（1.25.0）** | `internal/updater`：版本检查 → 下载 → **minisign 验签** → 试运行 → 替换 → 重启。公钥由 CI 构建期 `-ldflags -X main.updatePubKey` 注入（本地 `go build` 为空 = 拒绝 apply，仅可检查）；Windows 先试运行新二进制再替换（Smart App Control 兼容），旧版备份为 `.bak` 可回滚 |
 | **凭据可选加密（1.25.0）** | 配置 `secret_key`（或 env `WB2A_SECRET_KEY`）后 `auths/*.json` 以 AES-256-GCM 信封落盘，不再含明文 token；**存量明文自动迁移**并清理明文 `.bak`。不配密钥保持明文（`auths/` 是插件可读契约，既有部署零回归） |
 | **静态资源指纹缓存（1.25.0）** | `index.html` 始终 `no-cache`，其引用的 `logic.js` / `app.js` 注入 `?v=<内容 hash>`；匹配时 `immutable` 一年，无指纹走 ETag 协商 304，过期指纹强制回 `no-cache`——根除 go:embed 项目「升级后浏览器跑旧 JS、界面半新半旧」的经典问题 |

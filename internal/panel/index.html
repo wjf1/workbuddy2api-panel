@@ -692,6 +692,15 @@ legend { font-size: var(--fs-sm); color: var(--ink-3); font-weight: 600; padding
 .exp-name { font-size: var(--fs-base); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 .exp-meta { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; }
 .exp-row .tag { flex-shrink: 0; }
+/* 一键接入 Agent 弹窗：片段预览与改动列表 */
+.aw-pre { margin-top: 6px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: var(--fs-sm)/1.55 var(--mono, monospace); white-space: pre; color: var(--ink-2); background: var(--surface-2); }
+.aw-file { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+.aw-file:last-child { border-bottom: none; }
+.aw-file b { font-size: var(--fs-base); word-break: break-all; }
+.aw-file .aw-path { font: var(--fs-sm) var(--mono, monospace); color: var(--ink-3); word-break: break-all; margin-top: 2px; }
+.aw-diff { margin-top: 6px; max-height: 150px; overflow: auto; font: var(--fs-sm)/1.5 var(--mono, monospace); white-space: pre; color: var(--ink-3); }
+.aw-diff .aw-add { color: var(--ok); }
+.aw-diff .aw-del { color: var(--bad); }
 
 /* ── 券码弹窗（票券式卡片，类名全部 vc- 前缀防越界）────────────────── */
 .vc-acct { display: flex; align-items: baseline; gap: 7px; margin: 18px 2px 8px;
@@ -1190,6 +1199,7 @@ legend { font-size: var(--fs-sm); color: var(--ink-3); font-weight: 600; padding
           </span></h3>
           <span class="grow"></span>
           <span class="note" id="mdNote">实时查询上游</span>
+          <button class="xs ghost" id="btnAwOpen" title="把网关的全部模型一键接到本机 AI Agent（Claude Code / Codex / ZCode / OpenCode / WorkBuddy），不用逐个手输">一键接入 Agent</button>
           <button class="xs" id="btnModels">重新获取</button>
         </header>
         <div class="fbar" id="mdFilter">
@@ -1891,6 +1901,48 @@ legend { font-size: var(--fs-sm); color: var(--ink-3); font-weight: 600; padding
       <span class="grow"></span>
       <button id="btnDoExport" class="primary">导出选中</button>
       <button id="btnCloseExport">关闭</button>
+    </footer>
+  </div>
+</div>
+
+<!-- 一键接入 Agent（把网关模型目录接到本机 AI Agent 的配置文件） -->
+<div class="veil" id="awVeil">
+  <div class="dlg" style="width:640px">
+    <header>
+      <h3>一键接入 Agent</h3>
+      <div class="hint">把网关的模型目录接到本机 AI Agent 的配置文件里，不用逐个手输。写入只改必要的键，注释与排版保持原样，写前自动留备份。</div>
+    </header>
+    <div class="body">
+      <div class="fbar" style="margin-bottom:10px">
+        <select id="awAgent" aria-label="选择目标 Agent"></select>
+        <select id="awModel" aria-label="选择默认模型"></select>
+        <select id="awEffort" aria-label="思考档位">
+          <option value="">思考档位：不写</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
+          <option value="max">max</option>
+        </select>
+      </div>
+      <div class="hint" id="awNote"></div>
+      <div class="hint" style="margin-top:8px">默认模型（其余模型会一并写进 Agent 的模型列表）：</div>
+      <div id="awModelList" class="exp-list" style="max-height:120px"></div>
+      <div class="hint" style="margin-top:10px">配置片段（可直接复制，适合远程访问或手动粘贴）：</div>
+      <pre id="awSnippet" class="aw-pre"></pre>
+      <div class="hint" id="awPreviewNote" style="margin-top:10px"></div>
+      <div id="awFiles"></div>
+      <div class="hint" id="awBackupsNote" style="margin-top:10px"></div>
+      <div id="awBackups" class="exp-list" style="max-height:110px"></div>
+      <div class="state err" id="awErr" hidden style="margin-top:8px"></div>
+    </div>
+    <footer>
+      <button id="btnAwRestore" class="ghost" hidden>还原上一版</button>
+      <span class="grow"></span>
+      <button id="btnAwCopy" class="ghost">复制片段</button>
+      <button id="btnAwPreview">预览改动</button>
+      <button id="btnAwApply" class="primary">写入配置</button>
+      <button id="btnAwClose">关闭</button>
     </footer>
   </div>
 </div>

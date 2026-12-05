@@ -230,6 +230,13 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("GET /panel/api/request_metrics", p.withAuth(p.requestMetrics))
 	p.mux.HandleFunc("GET /panel/api/request_logs", p.withAuth(p.requestLogs))
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
+	// 一键接入 agent：片段任意访问方式可用；写入（preview/apply/restore）仅回环。
+	p.mux.HandleFunc("GET /panel/api/agents", p.withAuth(p.agentWireStatuses))
+	p.mux.HandleFunc("POST /panel/api/agents/snippet", p.withAuth(p.agentWireSnippet))
+	p.mux.HandleFunc("POST /panel/api/agents/preview", p.withAuth(p.agentWirePreview))
+	p.mux.HandleFunc("POST /panel/api/agents/apply", p.withAuth(p.agentWireApply))
+	p.mux.HandleFunc("GET /panel/api/agents/backups", p.withAuth(p.agentWireBackups))
+	p.mux.HandleFunc("POST /panel/api/agents/restore", p.withAuth(p.agentWireRestore))
 	p.mux.HandleFunc("POST /panel/api/login/start", p.withAuth(p.loginStart))
 	p.mux.HandleFunc("GET /panel/api/login/poll", p.withAuth(p.loginPoll))
 	p.mux.HandleFunc("GET /panel/api/login/regions", p.withAuth(p.loginRegions))
