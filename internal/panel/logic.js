@@ -254,12 +254,28 @@
     return { source, amount, expiry, relative, account };
   }
 
+  /* renewDeadTip 「不可续期」行内提示（renew_dead=true 时才有文案）。
+     renew_dead = 上游已吊销 RT、但 AT 未过期：号还能跑到 AT 到期，之后必然断服。
+     倒计时是**上界**（实测有号在 exp 前 15 天就被边缘直接 401），不是"能用到那天"。
+     放在 logic 层而不是 app.js：这是纯计算，必须能被 node 断言覆盖——初版误把
+     parseAPITime 返回值（毫秒数）当 Date 用 .getTime()，整张表格渲染被打断成 0 行，
+     而纯 DOM 测试抓不到这类运行时异常。 */
+  function renewDeadTip(s) {
+    if (!s || !s.renew_dead) return '';
+    const ms = s.access_expires ? parseAPITime(s.access_expires) : 0;
+    if (!ms) return '不可续期 · 需重登';
+    const days = Math.ceil((ms - Date.now()) / 86400000);
+    if (days <= 0) return '不可续期 · AT 已到期';
+    return '不可续期 · 剩余' + days + '天';
+  }
+
   const api = {
     esc, ago, dur, parseAPITime, fmtLocalDateTime,
     fmtK, fmtBytes, fmtTok, fmtMs, fmtRate, trimFixed,
     fmtCredit, fmtCreditRatio, fmtModelRate,
     fmtCreditWan, accState, accNeed, accRank,
     pkCreditLevel, pkToggleFilter, pkParseSegLabel,
+    renewDeadTip,
   };
 
   root.WBLogic = api;

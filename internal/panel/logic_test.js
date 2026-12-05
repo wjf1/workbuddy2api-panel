@@ -280,4 +280,28 @@ eq(L.pkCreditLevel(-5), '', 'pkCreditLevel 负数 → 默认（不可能但兜�
   eq(L.pkParseSegLabel('单段').account, '', '单段输入：account 空');
 }
 
+/* ── renewDeadTip：「不可续期」倒计时文案 ─────────────────────────── */
+{
+  // 无标记 → 空串（绝大多数账号走这条，不能给所有行加东西）
+  eq(L.renewDeadTip(null), '', 'renewDeadTip(null) 应为空串');
+  eq(L.renewDeadTip({}), '', '无 renew_dead 应为空串');
+  eq(L.renewDeadTip({ renew_dead: false }), '', 'renew_dead=false 应为空串');
+
+  // 有标记但缺 / 非法到期时间 → 降级文案（不拼 "NaN天"）
+  eq(L.renewDeadTip({ renew_dead: true }), '不可续期 · 需重登', '缺 access_expires 降级为「需重登」');
+  eq(L.renewDeadTip({ renew_dead: true, access_expires: '0001-01-01T00:00:00Z' }),
+    '不可续期 · 需重登', '零值时间（0001-）降级为「需重登」');
+  eq(L.renewDeadTip({ renew_dead: true, access_expires: 'not-a-date' }),
+    '不可续期 · 需重登', '非法时间串降级为「需重登」');
+
+  // 正常倒计时：向上取整，避免「剩 0 天」却还没到期
+  const in10 = new Date(Date.now() + 10 * 86400000 + 3600000).toISOString();
+  eq(L.renewDeadTip({ renew_dead: true, access_expires: in10 }),
+    '不可续期 · 剩余11天', '剩余 10.x 天应向上取整为 11 天');
+  // 已过期
+  const past = new Date(Date.now() - 86400000).toISOString();
+  eq(L.renewDeadTip({ renew_dead: true, access_expires: past }),
+    '不可续期 · AT 已到期', '已过期应显示「AT 已到期」');
+}
+
 console.log('logic_test.js: ' + n + ' assertions passed');

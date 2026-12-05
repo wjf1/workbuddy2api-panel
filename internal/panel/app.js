@@ -9,7 +9,7 @@ const {
   esc, ago, dur, parseAPITime, fmtLocalDateTime, fmtK, fmtBytes,
   fmtTok, fmtMs, fmtRate, trimFixed, fmtCredit, fmtCreditRatio, fmtModelRate,
   fmtCreditWan, accState, accNeed, accRank, pkCreditLevel,
-  pkToggleFilter, pkParseSegLabel,
+  pkToggleFilter, pkParseSegLabel, renewDeadTip,
 } = window.WBLogic;
 
 /* lsGet/lsSet：localStorage 安全包装——隐私模式/禁用存储的浏览器直接访问会抛
@@ -573,6 +573,7 @@ function accStateIcon(k) {
   return o + '<circle cx="6" cy="6" r="4.2"/></svg>';
 }
 
+/* renewDeadTip 已下沉到 logic.js（纯计算，须能被 node 断言覆盖），此处直接使用解构值。 */
 /* setStat 只在值真正变化时触发一次脉冲高亮。首帧（初始 '-'）不触发——那是页面
    加载，不是"数据变了"，给所有数字都闪一下反而没有信息量。
    去掉类再强制回流才能重启动画：直接 add 不会让已播过的 animation 重播。 */
@@ -623,6 +624,10 @@ function renderAccounts(list, filtered) {
     // 亚健康计数（连续 session 判死进度）只进 title，不占行内空间。
     const sdTip = (!s.disabled && s.session_dead_fails > 0)
       ? '连续 session 判死 ' + s.session_dead_fails + '/3，满 3 次自动禁用；保活或请求成功即清零' : '';
+    // 不可续期提示（renew_dead）：上游已吊销 refresh token，但 access token 仍未过期，
+    // 账号还能接流量到 AT 自然到期，之后必然断服，只能人工重登。倒计时是**上界**
+    // ——实测有号在 exp 前 15 天就被边缘直接 401，不能当成"能用到那天"的承诺。
+    const rdTip = renewDeadTip(s);
     // 标签（overview.tags 透出，落盘 account.tags；随导出/导入往返）。
     const myTags = ((overviewData && overviewData.tags) || {})[s.uid] || [];
     const short = s.uid.length > 12 ? s.uid.slice(0, 12) + '…' : s.uid;
@@ -667,7 +672,8 @@ function renderAccounts(list, filtered) {
         '<div class="card-meta"><span class="st-badge ' + st.tone + '">' + accStateIcon(st.k) + esc(st.label) + '</span>' +
           '<span>' + esc(cred) + ' 分</span><span>' + esc(ago(s.last_success)) + '</span></div></td>' +
       '<td class="c-st"><span class="st-badge ' + st.tone + '"' + (limTip || sdTip ? ' title="' + esc([sdTip, s.reason || ''].filter(Boolean).join('\n')) + '"' : '') + '>' +
-        accStateIcon(st.k) + esc(st.label) + '</span></td>' +
+        accStateIcon(st.k) + esc(st.label) + '</span>' +
+        (rdTip ? '<div class="renew-dead" title="' + esc(rdTip) + '">' + esc(rdTip) + '</div>' : '') + '</td>' +
       '<td class="c-cred cred-cell" title="' + esc(credTip) + '"><span class="n">' + esc(cred) + '</span>' +
         '<span class="bar" aria-hidden="true"><i style="width:' + pct + '%"></i></span></td>' +
       '<td class="c-sf num">' + (s.success_count || 0) + ' <span style="color:var(--ink-3)">/</span> <span style="color:var(--bad)">' + (s.err_total || 0) + '</span></td>' +

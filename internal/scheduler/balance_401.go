@@ -56,6 +56,10 @@ func (s *Scheduler) noteBalanceAuthFailure(a *auth.Auth, uid string, probeErr er
 	// Kind 之外再看一次 code=12153：doJSON 只用 env.Msg 做分类，而上游的 12153 文案
 	// 不总是英文原文（本地化后不含 marker 就会落成 ErrClient，死号便永远不计罚）。
 	if errors.As(rerr, &re) && (re.Kind == upstream.ErrSessionDead || strings.Contains(re.Msg, "12153")) {
+		// 判死前先打「不可续期」标记：AT 若还没过期，这个号仍能接流量，只是救不回来。
+		// 必须先标再判禁用——连续 3 次才禁用，中间这几轮正是运维最需要知道的窗口
+		// （参照上游 issue #296：上游先让 RT 失效，AT 靠验签多撑一段时间）。
+		s.cfg.Pool.MarkRenewDead(uid, a.AccessTokenExpiresAt())
 		if s.cfg.Pool.NoteSessionDead(uid) {
 			logx.Errorf("balance %s: 连续 %d 次 401 且 refresh 判死 — 禁用（需重新登录）", label, pool.SessionDeadThreshold())
 			return

@@ -749,19 +749,17 @@ func (s *Scheduler) checkActivityStreak(a *auth.Auth) bool {
 	return false
 }
 
-// RunKeepaliveNow 立即对所有账号刷新 token；session 死亡的自动禁用。
-// 禁用账号默认跳过；若 schedule.include_disabled_in_tasks 打开，禁用号也会续期 token
-// （这是轮换用法下把闲置号保持可用的关键），但**不再对已禁用的号重复计数 12153**——
-// 它已经是终态，再计一次只会打出一行「— 禁用」的误导日志。
+// RunKeepaliveNow 立即对所有账号刷新 token（手动入口，**始终覆盖禁用号**）。
+// 这是运维的「兜底判词」通道：上游批量清 session 后，需要能对已判死号当场问一次
+// 上游「到底还认不认」，据此决定重登还是继续等。此前这里复用
+// include_disabled_in_tasks（默认 false），导致注释写着「全量强制」而实现直接跳过
+// 禁用号，误判号无法自愈（参照上游 issue #296 同款缺陷）。
+// 排程路径仍尊重 include_disabled_in_tasks，不给四类任务全开（请求量成本）。
 // 12153 禁用走 Pool.NoteSessionDead 的**连续计数**语义：一次刷新失败不再立即杀号，
 // 连续 sessionDeadThreshold 次（3 次）才禁用（P0-1：13 个 disabled 号全是历史误判）。
 // 刷新成功 → ClearSessionDead 清计数（错误判定的账号有复活路径）。
 func (s *Scheduler) RunKeepaliveNow() {
-	includeDisabled := s.includeDisabledInTasks()
 	for _, st := range s.cfg.Pool.List() {
-		if st.Disabled && !includeDisabled {
-			continue
-		}
 		a := s.cfg.Pool.AuthByUID(st.UID)
 		if a == nil || a.RefreshTokenValue() == "" {
 			continue
@@ -782,6 +780,9 @@ func (s *Scheduler) keepaliveOne(st pool.Status, a *auth.Auth) {
 		var ue *upstream.Error
 		if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
 			s.clearKaBackoff(st.UID)
+			// 先打「不可续期」标记再计数禁用：AT 未过期时该号仍能接流量，
+			// 面板要能立刻区分「还能用几天」与「已经不能用」（上游 issue #296）。
+			s.cfg.Pool.MarkRenewDead(st.UID, a.AccessTokenExpiresAt())
 			if !st.Disabled {
 				if s.cfg.Pool.NoteSessionDead(st.UID) {
 					logx.Errorf("keepalive %s: 连续 %d 次 12153 session dead — 禁用", logfmt.Label(st.UID, st.Nickname), pool.SessionDeadThreshold())
